@@ -8,6 +8,8 @@ A minimalist world-map country guessing game that runs entirely in the browser �
 - **Neighbours** – pick any country to start, then keep naming countries that border your growing territory until all 201 are filled in.
 - **Explore** – name countries in any order. Each one takes the next colour of the rainbow (red → purple), and the very last country turns white.
 
+Overseas territories and island colonies (Puerto Rico, Guam, Greenland, the Falklands…) light up with their sovereign country in every mode.
+
 ## Run it locally
 
 The game loads its map data with `fetch`, so open it through a local web server rather than double-clicking `index.html`:
@@ -29,12 +31,12 @@ All paths in the project are relative, so it works from that sub-folder URL as w
 ## Project layout
 
 ```
-index.html          page shell, About / game-mode sheets
-style.css           theme and animations
-app.js              map, UI, animations and the three game modes
-logic.js            answer matching, prompt definitions, scoring, combos
-sfx.js              sound effects (embedded audio)
-data/game.json      country shapes (Natural Earth), names and Wikipedia pageviews
+index.html            page shell, About / game-mode sheets
+style.css             theme and animations
+app.js                map, UI, animations and the three game modes
+logic.js              answer matching, prompt definitions, scoring, combos
+sfx.js                sound effects (embedded audio)
+data/game.json        country shapes (Natural Earth), names and Wikipedia pageviews
 data/neighbours.json  neighbour graph used by Neighbours mode
 ```
 
