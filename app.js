@@ -126,7 +126,20 @@
       var p = sv('path', { d: s.d, class: 'st', 'data-name': s.name });
       statesG.appendChild(p); pathById[s.name] = p;
     });
-    flip.appendChild(statesG); flip.appendChild(marksG); svg.appendChild(flip);
+    // overseas territories / island colonies: drawn under the mainland, always painted in their sovereign state's colour
+    var terrG = sv('g'), terrEls = {};
+    states.forEach(function (s) {
+      if (!s.playable || !s.terr) return;
+      var t = sv('path', { d: s.terr, class: 'terr', 'data-name': s.name }); terrG.appendChild(t); terrEls[s.name] = t;
+    });
+    flip.appendChild(terrG); flip.appendChild(statesG); flip.appendChild(marksG); svg.appendChild(flip);
+    new MutationObserver(function (recs) {                           // mirror any fill / guessed change on a mainland path to its territories
+      recs.forEach(function (m) {
+        var t = m.target, e = terrEls[t.getAttribute && t.getAttribute('data-name')];
+        if (!e || !t.classList.contains('st')) return;
+        e.style.fill = t.style.fill; e.classList.toggle('guessed', t.classList.contains('guessed'));
+      });
+    }).observe(statesG, { attributes: true, subtree: true, attributeFilter: ['style', 'class'] });
   }
   var bevelEls = [];
   function updateBevel() {                                          // keep the bevel width ~constant in screen pixels as the map zooms

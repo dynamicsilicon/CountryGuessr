@@ -188,3 +188,6 @@ body.nb #skip,body.nb .legend,body.nb #result{display:none !important}
 @media (max-width:380px){header .brand{display:none}}
 
 body.ex .nbbar{display:flex}
+
+#map .terr{fill:var(--ctx);stroke:var(--border);stroke-width:.6px;vector-effect:non-scaling-stroke;fill-rule:evenodd}
+#map .terr.guessed{stroke-width:.7px;cursor:pointer}
