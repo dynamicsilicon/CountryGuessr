@@ -345,44 +345,66 @@
 
 
   /* ---------- combo multipliers: chips crash into the score box one by one ---------- */
-  function comboLater(box, scoreEl, token, delay, instant) {
-    var pc = pendingCombo; if (!pc || !pc.combos.length) { pendingBonus = 0; renderStat(); return; }
-    var chips = [].slice.call(box.querySelectorAll('.chip')), sbox = box.querySelector('.scorebox'), fs0 = parseFloat(scoreEl.style.fontSize) || 40;
+  function comboLater(box, scoreEl, token, delay, instant, early) {
+    var NOOP = { release: function () {} };
+    var pc = pendingCombo; if (!pc || !pc.combos.length) { pendingBonus = 0; renderStat(); return NOOP; }
+    var chips = [].slice.call(box.querySelectorAll('.chip')), sbox = box.querySelector('.scorebox'), fs0 = parseFloat(scoreEl.style.fontSize) || 40, n = chips.length;
+    var BUDGET = 3400;                                              // the whole combo sequence (chips appearing -> final score) always fits in 3.5 s, however many combos
     function live() { return token === animToken && !box.hidden; }
     function setScore(v) { scoreEl.textContent = v.toFixed(1); }
     if (instant) {
-      scoreEl.style.minWidth = ''; setScore(pc.final); scoreEl.style.fontSize = Math.min(88, fs0 * (1 + 0.1 * chips.length)).toFixed(0) + 'px';
-      chips.forEach(function (c) { c.hidden = true; }); pendingBonus = 0; renderStat(); return;
+      scoreEl.style.minWidth = ''; setScore(pc.final); scoreEl.style.fontSize = Math.min(88, fs0 * (1 + 0.1 * n)).toFixed(0) + 'px';
+      chips.forEach(function (c) { c.hidden = true; }); pendingBonus = 0; renderStat(); return NOOP;
     }
-    var cur = pc.raw, i = 0;
+    var introT = 0, introDone = false, released = !early, started = false, finished = false;
+    var cur = pc.raw, shown = pc.raw, goal = pc.raw, landed = 0, lastTs = null;
+    function finish() { if (finished) return; finished = true; if (live()) setScore(pc.final); pendingBonus = 0; renderStat(); }
     function intro() {
-      chips.forEach(function (c, k) { c.hidden = false; c.style.visibility = 'visible'; c.animate([{ transform: 'translateX(40px) scale(.6)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 320, delay: k * 110, easing: 'cubic-bezier(.2,1.5,.4,1)', fill: 'backwards' }); });
+      introT = performance.now();
+      var stag = Math.min(110, 420 / n);
+      chips.forEach(function (c, k) { c.hidden = false; c.style.visibility = 'visible'; c.animate([{ transform: 'translateX(40px) scale(.6)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 300, delay: k * stag, easing: 'cubic-bezier(.2,1.5,.4,1)', fill: 'backwards' }); });
       Sfx.play('popover-pop', { rate: 1.2, vol: 0.8 });
-      setTimeout(next, 320 + chips.length * 110 + 350);
+      setTimeout(function () { introDone = true; go(); }, 300 + (n - 1) * stag + 40);
     }
-    function next() {
+    function go() { if (started || !introDone || !released || !live()) return; started = true; run(); }
+    function launch(chip, idx, f) {
       if (!live()) return;
-      if (i >= chips.length) { pendingBonus = 0; renderStat(); return; }
-      var chip = chips[i], mult = pc.combos[i].mult, from = cur, to = cur * mult, n = i; i++;
+      var mult = pc.combos[idx].mult;
       var cr = chip.getBoundingClientRect(), sr = sbox.getBoundingClientRect();
       var dx = (sr.left + sr.width * 0.55) - (cr.left + cr.width / 2), dy = (sr.top + sr.height / 2) - (cr.top + cr.height / 2);
-      Sfx.play('whoosh-short', { rate: 1.3 + n * 0.1, vol: 0.6 });
-      var a = chip.animate([{ transform: 'none' }, { transform: 'translate(' + (dx * 0.08) + 'px,' + (dy * 0.08) + 'px) scale(1.12)', offset: 0.15 }, { transform: 'translate(' + dx + 'px,' + dy + 'px) scale(.8)' }], { duration: 300, easing: 'cubic-bezier(.55,0,.85,.45)', fill: 'forwards' });
+      Sfx.play('whoosh-short', { rate: Math.min(1.9, 1.3 + idx * 0.1), vol: 0.6, gap: 30 });
+      var a = chip.animate([{ transform: 'none' }, { transform: 'translate(' + (dx * 0.08) + 'px,' + (dy * 0.08) + 'px) scale(1.12)', offset: 0.15 }, { transform: 'translate(' + dx + 'px,' + dy + 'px) scale(.8)' }], { duration: f, easing: 'cubic-bezier(.55,0,.85,.45)', fill: 'forwards' });
       a.onfinish = function () {
         if (!live()) return;
-        chip.style.visibility = 'hidden'; cur = to;
-        // impact: thud, bump, grow, count up
-        Sfx.play('thock-3', { rate: 0.9 + n * 0.12, vol: 0.95 }); Sfx.play('pop-bubble', { rate: 1.0 + n * 0.15, vol: 0.7 });
-        scoreEl.style.minWidth = ''; scoreEl.style.transition = 'font-size .28s cubic-bezier(.2,1.6,.4,1), text-shadow .3s';
-        scoreEl.style.fontSize = Math.min(88, fs0 * (1 + 0.1 * (n + 1))).toFixed(1) + 'px';
+        chip.style.visibility = 'hidden'; landed++; cur *= mult; goal = cur;
+        // knuckle crack (the user's recording) leads; a low thock sits underneath for body. Each chip in the stack is brighter and higher.
+        Sfx.play('knuckle-' + (1 + Math.min(5, idx)), { rate: Math.min(1.5, 0.94 + idx * 0.05), vol: 1, gap: 20 }); Sfx.play('thock-3', { rate: Math.min(1.5, 0.8 + idx * 0.07), vol: 0.5, gap: 20 });
+        if (landed >= n && n > 1) setTimeout(function () { Sfx.play(n >= 3 ? 'knuckle-run' : 'knuckle-double', { rate: 1 + Math.min(0.2, n * 0.03), vol: 0.9 }); Sfx.play('creamy', { rate: 1.3 + Math.min(0.5, n * 0.07), vol: 0.6 }); }, 110);   // stack payoff: a roll of cracks
+        scoreEl.style.minWidth = ''; scoreEl.style.transition = 'font-size .22s cubic-bezier(.2,1.6,.4,1), text-shadow .3s';
+        scoreEl.style.fontSize = Math.min(88, fs0 * (1 + 0.1 * landed)).toFixed(1) + 'px';
         sbox.classList.remove('bam'); void sbox.offsetWidth; sbox.classList.add('bam');
-        var t0 = performance.now(), D = 420;
-        (function tw(now) { if (!live()) return; var p = Math.min(1, (now - t0) / D), e = 1 - Math.pow(1 - p, 3); setScore(from + (to - from) * e); if (p < 1) requestAnimationFrame(tw); else setScore(to); })(t0);
         var ring = document.createElement('span'); ring.className = 'cring'; sbox.appendChild(ring); setTimeout(function () { if (ring.parentNode) ring.parentNode.removeChild(ring); }, 600);
-        setTimeout(next, chips.length > 4 ? 430 : 720);
       };
     }
+    function run() {
+      var f = 240, SETTLE = 260, avail = BUDGET - (performance.now() - introT) - f - SETTLE;
+      var step = n > 1 ? Math.max(90, Math.min(480, avail / (n - 1))) : 0;     // spacing between chips shrinks as combos pile up
+      chips.forEach(function (chip, idx) { setTimeout(function () { launch(chip, idx, f); }, idx * step); });
+      setTimeout(finish, Math.max(0, BUDGET - (performance.now() - introT)) + 100);   // hard stop: never later than the budget
+      var sT0 = null, sFrom = 0;
+      requestAnimationFrame(function tick(now) {                      // one smoothed counter, so overlapping hits never fight each other
+        if (finished || !live()) return;
+        var dt = lastTs === null ? 16 : Math.min(50, now - lastTs); lastTs = now;
+        if (landed >= n) {                                            // last chip has landed: ease the rest of the way in a fixed 260 ms
+          if (sT0 === null) { sT0 = now; sFrom = shown; }
+          var p = Math.min(1, (now - sT0) / SETTLE); shown = sFrom + (goal - sFrom) * (1 - Math.pow(1 - p, 3)); setScore(shown);
+          if (p >= 1) { finish(); return; }
+        } else { shown += (goal - shown) * (1 - Math.exp(-dt / 70)); setScore(shown); }
+        requestAnimationFrame(tick);
+      });
+    }
     setTimeout(function () { if (live()) intro(); }, delay);
+    return { release: function () { released = true; go(); } };
   }
 
   /* ---------- "where were the other answers?" direction hints ---------- */
@@ -586,7 +608,7 @@
     var tickN = 0, tickMax = Math.round(target / 3);
     function tickSound(frac) { Sfx.play('creamy', { rate: (0.85 + 0.5 * frac) * (1 + vis / 300), vol: tickMax > 20 ? 0.8 : 0.95 }); }   // rises as the number fills, higher for rarer answers
     var sbox = box.querySelector('.scorebox'), kick = 0, lastArr = 0;
-    var arrived = 0, disp = 0, start = null, finished = false, finishT = 0, confetti = null;
+    var arrived = 0, disp = 0, start = null, finished = false, finishT = 0, confetti = null, comboCtl = null, comboT = Math.max(tB0, tB0 + dB * 0.72 - 250);   // chips pop in ~1 s before the last dot lands
     function ease(p) { return p < .5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2; }
     function clean() { if (cv.parentNode) cv.parentNode.removeChild(cv); }
     function makeConfetti(T) {
@@ -658,9 +680,11 @@
         scoreEl.textContent = disp.toFixed(1); scoreEl.style.textShadow = glowShadow(color, Math.min(100, disp));
         while (tickN < tickMax && disp >= (tickN + 1) * 3) { tickN++; tickSound(tickN / tickMax); }          // one click per point as the number climbs
       }
+      if (!comboCtl && t >= comboT) comboCtl = comboLater(box, scoreEl, token, 0, false, true);
       if (!finished && arrived >= nDots) {
         finished = true; finishT = t; if (sbox) sbox.style.transform = '';
-        comboLater(box, scoreEl, token, 0, false);
+        if (!comboCtl) comboCtl = comboLater(box, scoreEl, token, 0, false, true);
+        comboCtl.release();
         for (var rt = tickN; rt < tickMax && rt - tickN < 12; rt++) setTimeout(tickSound.bind(null, (rt + 1) / tickMax), (rt - tickN) * 30);
         scoreEl.textContent = scoreFull; scoreEl.style.color = color; scoreEl.style.textShadow = glowShadow(color, vis);
         setCountryColor(name, color, vis); scoreEl.classList.add('pop'); floodResult(box, scoreEl, color, T, false); finishSound(target); hintsLater(name, token);
@@ -732,10 +756,10 @@
   try { var sm = localStorage.getItem(MODE_KEY); if (sm === 'nb' || sm === 'ex') mode = sm; } catch (e) {}
   var MODES = { niche: 'Niche Picker', nb: 'Neighbours', ex: 'Explore' };
   function clearPaint() {                                            // wipe every colour / marker / effect off the map
-    animToken++; clearGlow(); clearHints(); clearBevel(); nbClearHint();
+    animToken++; clearGlow(); clearHints(); clearBevel(); nbClearHint(); if (exFx) exFx.cancel();
     Object.keys(pathById).forEach(function (n) {
       var p = pathById[n]; p.style.fill = ''; p.style.filter = '';
-      p.classList.remove('guessed', 'current', 'tint', 'nbfill', 'nbstart', 'nbpop', 'nbhint');
+      p.classList.remove('guessed', 'current', 'tint', 'nbfill', 'nbstart', 'nbpop', 'nbhint', 'exlit');
     });
     Object.keys(sheenById).forEach(function (n) { var e = sheenById[n]; if (e.parentNode) e.parentNode.removeChild(e); });
     markerEls.forEach(function (m) { if (m.el.parentNode) m.el.parentNode.removeChild(m.el); }); markerEls = [];
@@ -846,12 +870,48 @@
   }
   var nbHintTimer = null, nbHintName = null;
   function nbClearHint() {
-    clearTimeout(nbHintTimer);
+    clearTimeout(nbHintTimer); if (typeof exHintClear === 'function') exHintClear();
     if (nbHintName && pathById[nbHintName]) pathById[nbHintName].classList.remove('nbhint');
     markerEls.forEach(function (m) { m.el.classList.remove('hintmk'); });
     nbHintName = null;
   }
+  /* Explore hint: three presses per country — highlight, then + length & last letter, then + first letter */
+  var exH = { name: null, level: 0 }, exHintEl = null, exHintRaf = null;
+  function exHintClear() { if (exHintRaf) cancelAnimationFrame(exHintRaf); exHintRaf = null; if (exHintEl && exHintEl.parentNode) exHintEl.parentNode.removeChild(exHintEl); exHintEl = null; }
+  function exHintPattern(name, level) {
+    var words = name.split(' '), n = 0, out = words.map(function (w, wi) {
+      return w.split('').map(function (ch, ci) {
+        if (!/[A-Za-zÀ-ÿ]/.test(ch)) return ch;
+        n++; var last = wi === words.length - 1 && ci === w.length - 1 || (ci === w.length - 1 && wi === words.length - 1), first = wi === 0 && ci === 0;
+        return (level >= 2 && last) || (level >= 3 && first) ? ch.toUpperCase() : '_';
+      }).join(' ');
+    }).join('   ');
+    return { text: out, count: Logic.fold(name).replace(/[^a-z]/g, '').length };
+  }
+  function exHint() {
+    var rem = exRemaining(); if (!rem.length) return;
+    if (!exH.name || exH.level >= 3 || exHas(exH.name)) { exH.name = rem[Math.floor(Math.random() * rem.length)]; exH.level = 0; }
+    exH.level++; var n = exH.name, lv = exH.level;
+    nbClearHint(); exHintClear(); nbHintName = n;
+    pathById[n].classList.add('nbhint'); statesG.appendChild(pathById[n]);
+    markerEls.forEach(function (m) { if (m.name === n) m.el.classList.add('hintmk'); });
+    flyTo(fitTarget(byName[n]), 700);
+    if (lv >= 2) {
+      var pt = exHintPattern(n, lv), e = document.createElement('div'); e.className = 'exhint';
+      var a = document.createElement('div'); a.className = 'eh-pat'; a.textContent = pt.text; e.appendChild(a);
+      var b = document.createElement('div'); b.className = 'eh-sub'; b.textContent = pt.count + ' letters · hint ' + lv + ' of 3'; e.appendChild(b);
+      mapWrap.appendChild(e); exHintEl = e;
+      (function track() {
+        if (!exHintEl) return; var o = screenOf(byName[n]), w = e.offsetWidth, h = e.offsetHeight;
+        var x = Math.max(w / 2 + 6, Math.min(o.w - w / 2 - 6, o.x)), y = Math.max(h + 10, Math.min(o.h - 10, o.y - 18));
+        e.style.transform = 'translate(' + x.toFixed(1) + 'px,' + y.toFixed(1) + 'px) translate(-50%,-100%)'; exHintRaf = requestAnimationFrame(track);
+      })();
+    }
+    feedback(lv === 1 ? 'A country you haven’t named yet is flashing on the map. (hint 1 of 3)' : lv === 2 ? 'Same country — now with its length and last letter. (hint 2 of 3)' : 'Same country — now with its first letter too. (hint 3 of 3)');
+    nbHintTimer = setTimeout(function () { nbClearHint(); exHintClear(); }, 9000);
+  }
   function nbHint() {
+    if (mode === 'ex') return exHint();
     var fr = mode === 'ex' ? exRemaining() : nbFrontier(); if (!fr.length) return;
     nbClearHint();
     var n = fr[Math.floor(Math.random() * fr.length)]; nbHintName = n; if (mode === 'nb') { nb.hints++; nbSave(); }
@@ -888,8 +948,228 @@
     markerEls = markerEls.filter(function (m) { if (m.name === n) { if (m.el.parentNode) m.el.parentNode.removeChild(m.el); return false; } return true; });
     addMarkers(byName[n], col, pulse);
   }
+  /* ---------- Explore progress bar: every country adds its share of the world's land area (territories included) ---------- */
+  var exArea = null, exAreaTotal = 0, exShown = 0, exFx = null, epInited = false, epTrack, epFill, epTip, epPct, epBox;
+  function exAreaInit() {
+    if (exArea) return; exArea = {};
+    DATA.states.forEach(function (st) { if (pathById[st.name] && st.area) { exArea[st.name] = st.area; exAreaTotal += st.area; } });
+  }
+  function exShare(n) { return (exArea[n] || 0) / exAreaTotal; }
+  function exFracOf(list) { if (list.length >= nbTotal()) return 1; var f = 0; list.forEach(function (n) { f += exShare(n); }); return Math.min(1, f); }
+  function fmtPct(f) { return f >= 1 - 1e-9 ? '100%' : (Math.min(99.99, f * 100)).toFixed(2) + '%'; }
+  function epInit() {
+    if (epInited) return; epInited = true;
+    epBox = $('exProg'); epTrack = epBox.querySelector('.ep-track'); epFill = epBox.querySelector('.ep-fill'); epTip = epBox.querySelector('.ep-tip'); epPct = epBox.querySelector('.ep-pct');
+    window.addEventListener('resize', epSize);
+  }
+  function epSize() { if (epBox && epTrack.clientWidth) epBox.style.setProperty('--tw', epTrack.clientWidth + 'px'); }
+  function exBarSet(f) {
+    exShown = f; epFill.style.width = (f * 100).toFixed(3) + '%'; epTip.style.left = (f * 100).toFixed(3) + '%';
+    epPct.textContent = fmtPct(f); epBox.setAttribute('aria-valuenow', (f * 100).toFixed(2));
+  }
+  function exBarInit() {
+    epInit(); exAreaInit(); if (exFx) exFx.cancel(); epSize();
+    epPct.style.color = ''; epPct.style.textShadow = ''; epTip.classList.remove('on'); epTrack.style.transform = '';
+    exBarSet(exFracOf(ex.order)); epBox.classList.toggle('ep-done', ex.order.length >= nbTotal());
+  }
+  function hslToRgb(str) {
+    var m = str.match(/hsl\(([\d.]+),([\d.]+)%,([\d.]+)%\)/); if (!m) return str;
+    var h = +m[1] / 360, sa = +m[2] / 100, l = +m[3] / 100, a = sa * Math.min(l, 1 - l);
+    function f(n) { var k = (n + h * 12) % 12; return Math.round(255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)))); }
+    return 'rgb(' + f(0) + ',' + f(8) + ',' + f(4) + ')';
+  }
+  function exInside(pathEl, mr) {                                    // random on-screen points inside the country's fill
+    var out = [];
+    try {
+      var bb = pathEl.getBBox(), m = pathEl.getScreenCTM(), svg = pathEl.ownerSVGElement;
+      if (!bb || !m || !svg || !bb.width || !bb.height) return out;
+      for (var n = 0; n < 300 && out.length < 40; n++) {
+        var pt = svg.createSVGPoint(); pt.x = bb.x + Math.random() * bb.width; pt.y = bb.y + Math.random() * bb.height;
+        if (!pathEl.isPointInFill(pt)) continue;
+        var sp = pt.matrixTransform(m);
+        if (sp.x > mr.left + 8 && sp.x < mr.right - 8 && sp.y > mr.top + 8 && sp.y < mr.bottom - 8) out.push({ x: sp.x, y: sp.y });
+      }
+    } catch (e) {}
+    return out;
+  }
+  function exSparks(parts, x, y, col, n, fast) {                     // little round sparks bursting from a point
+    for (var k = 0; k < n; k++) {
+      var ang = Math.random() * 6.2832, sp = (fast ? 90 : 40) + Math.random() * (fast ? 230 : 110);
+      parts.push({ x: x, y: y, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp - 30, g: 260, t: 0, max: 380 + Math.random() * 380, r: 1.6 + Math.random() * 2.2, col: col });
+    }
+  }
+  function exConfetti(parts, x, y, n, pal) {
+    for (var k = 0; k < n; k++) {
+      var ang = -Math.PI / 2 + (Math.random() - 0.5) * 2.8, sp = 140 + Math.random() * 380;
+      parts.push({ x: x, y: y, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp, g: 820, t: 0, max: 1500 + Math.random() * 700, r: 0, w: 4 + Math.random() * 4, h: 7 + Math.random() * 5,
+                   rot: Math.random() * 6.28, vr: (Math.random() - 0.5) * 14, col: pal[k % pal.length] });
+    }
+  }
+  function exDrawParts(ctx, parts, dt) {                             // advance + draw; returns how many are still alive
+    var s = dt / 1000, alive = 0;
+    parts.forEach(function (p) {
+      if (p.t >= p.max) return; p.t += dt; alive++;
+      p.vy += p.g * s; p.vx *= 0.99; p.x += p.vx * s; p.y += p.vy * s;
+      var life = Math.min(1, p.t / p.max), al = life > 0.6 ? (1 - life) / 0.4 : 1;
+      ctx.save(); ctx.globalAlpha = Math.max(0, al); ctx.fillStyle = p.col;
+      if (p.w) { p.rot += p.vr * s; ctx.translate(p.x, p.y); ctx.rotate(p.rot); ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h); }
+      else { ctx.shadowColor = p.col; ctx.shadowBlur = 8; ctx.beginPath(); ctx.arc(p.x, p.y, p.r * (1 - life * 0.5), 0, 6.2832); ctx.fill(); }
+      ctx.restore();
+    });
+    return alive;
+  }
+  function exGain(txt, col, x) {                                     // "+0.43%" pops up over the bar and drifts away
+    var g = document.createElement('span'); g.className = 'ep-gain'; g.textContent = txt; g.style.color = col;
+    var bw = epBox.getBoundingClientRect(); g.style.left = Math.max(26, Math.min(bw.width - 90, x - bw.left)) + 'px';
+    epBox.appendChild(g); setTimeout(function () { if (g.parentNode) g.parentNode.removeChild(g); }, 1500);
+  }
+  function exRing(col, x) {
+    var r = document.createElement('span'); r.className = 'ep-ring'; r.style.borderColor = col; r.style.left = (x - epBox.getBoundingClientRect().left) + 'px';
+    epBox.appendChild(r); setTimeout(function () { if (r.parentNode) r.parentNode.removeChild(r); }, 950);
+  }
+  function exPctPop(col) {
+    epPct.classList.remove('pop'); void epPct.offsetWidth; epPct.classList.add('pop');
+    epPct.style.color = col; epPct.style.textShadow = '0 0 10px ' + col;
+    clearTimeout(epPct._t); epPct._t = setTimeout(function () { epPct.style.color = ''; epPct.style.textShadow = ''; }, 1500);
+  }
+  function exMakeCanvas() {
+    var dpr = Math.min(2, window.devicePixelRatio || 1), W = window.innerWidth, H = window.innerHeight;
+    var cv = document.createElement('canvas'); cv.className = 'fx'; cv.width = W * dpr; cv.height = H * dpr; cv.style.width = W + 'px'; cv.style.height = H + 'px';
+    document.body.appendChild(cv); var ctx = cv.getContext('2d'); ctx.scale(dpr, dpr);
+    return { cv: cv, ctx: ctx, W: W, H: H };
+  }
+  function exMilestone(m, x, y, parts, col) {
+    var tk = epTrack.parentNode.querySelectorAll('.ep-tick');
+    [].forEach.call(tk, function (t) { if (Math.abs(parseFloat(t.style.left) / 100 - m) < 0.01) { t.classList.remove('hit'); void t.offsetWidth; t.classList.add('hit'); } });
+    exSparks(parts, x, y, col, 26, true); exRing(col, x); exPctPop(col); setTimeout(function () { exRing('#ffffff', x); }, 120);
+    var up = m >= 0.75 ? 1.5 : m >= 0.5 ? 1.25 : 1.05;
+    Sfx.play('thock-5', { rate: up, vol: 0.9 }); setTimeout(function () { Sfx.play('thock-6', { rate: up * 1.05, vol: 0.85 }); }, 70);
+    [1.2, 1.45, 1.7].forEach(function (r, k) { setTimeout(function () { Sfx.play('creamy', { rate: r * up * 0.85, vol: 0.8 }); }, 140 + k * 70); });
+    setTimeout(function () { Sfx.play('coin-collect', { rate: 1.6 * up * 0.8, vol: 0.4 }); }, 360);
+  }
+  /* The sequence for naming a country: it lights up -> dots pop up inside it (more area = more, bigger dots) -> they stream into the bar's tip,
+     which fills as they land (rising ticks, sparks, milestone bursts at 25 / 50 / 75 %) -> shine sweep, "+x.xx%" pop, a sound sized to the gain. */
+  function exCelebrate(name, col, f0, f1) {
+    if (exFx) exFx.cancel();
+    var pathEl = pathById[name], share = f1 - f0, pct = share * 100;
+    if (reduceMotion || !pathEl) { exBarSet(f1); return; }
+    var nDots = Math.max(4, Math.min(48, Math.round(4 + 11 * Math.sqrt(pct)))), R = 3.2 + Math.min(3.2, Math.sqrt(pct) * 0.9);
+    var dA = Math.max(400, Math.min(800, 320 + nDots * 10)), START = 450;
+    var tier = pct >= 5 ? 3 : pct >= 1 ? 2 : pct >= 0.1 ? 1 : 0, cvs = exMakeCanvas(), ctx = cvs.ctx, W = cvs.W, H = cvs.H;
+    var cancelled = false, finished = false, start = null, last = null, arrived = 0, lastArr = 0, kick = 0, parts = [], geo = null;
+    var ms = [0.25, 0.5, 0.75].filter(function (m) { return m > f0 + 1e-9 && m <= f1 + 1e-9 && f1 < 1; });
+    pathEl.classList.remove('exlit'); void pathEl.getBoundingClientRect(); pathEl.classList.add('exlit'); setTimeout(function () { pathEl.classList.remove('exlit'); }, 1600);
+    epTip.style.setProperty('--tc', col); epTip.classList.add('on');
+    var dots = [];
+    for (var i = 0; i < nDots; i++) dots.push({ spawn: Math.pow(i / nDots, 0.9) * dA, fly: Math.pow(i / nDots, 0.9) * dA + 300 + Math.random() * 180, life: 440 + Math.random() * 200, r: R, bend: (Math.random() - 0.5) * 110, ph: Math.random() * 6.28, x: null, y: null, hx: 0, hy: 0, done: false, i: i });
+    function cleanup() { if (cvs.cv.parentNode) cvs.cv.parentNode.removeChild(cvs.cv); if (exFx === api) exFx = null; }
+    var api = exFx = { cancel: function () {
+      if (cancelled) return; cancelled = true; cleanup(); exBarSet(f1); epTrack.style.transform = ''; epTip.classList.remove('on');
+      epFill.classList.remove('sweep'); epBox.classList.toggle('ep-done', f1 >= 1);
+    } };
+    function geoOf() {
+      var mr = mapWrap.getBoundingClientRect(), r = pathEl.getBoundingClientRect();
+      var x0 = Math.max(r.left, mr.left), x1 = Math.min(r.right, mr.right), y0 = Math.max(r.top, mr.top), y1 = Math.min(r.bottom, mr.bottom);
+      if (x1 < x0 || y1 < y0) { x0 = x1 = mr.left + mr.width / 2; y0 = y1 = mr.top + mr.height / 2; }
+      return { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, rx: Math.max(10, (x1 - x0) / 2), ry: Math.max(10, (y1 - y0) / 2), mr: mr, pts: [] };
+    }
+    function finishFx(tipX) {
+      finished = true; exBarSet(f1); epTrack.style.transform = '';
+      epFill.classList.remove('sweep'); void epFill.offsetWidth; epFill.classList.add('sweep'); setTimeout(function () { epFill.classList.remove('sweep'); }, 1000);
+      exPctPop(col); exGain(pct < 0.01 ? '+<0.01%' : '+' + pct.toFixed(2) + '%', col, tipX);
+      var tr = epTrack.getBoundingClientRect(), y = tr.top + tr.height / 2;
+      exSparks(parts, tipX, y, col, 8 + tier * 8, true);
+      if (tier >= 2) { exRing(col, tipX); if (tier >= 3) setTimeout(function () { exRing('#ffffff', tipX); }, 140); }
+      if (tier >= 3) exConfetti(parts, tipX, y, 70, [col, 'rgb(242,188,52)', 'rgb(255,255,255)', 'rgb(142,88,206)', 'rgb(58,128,222)', 'rgb(226,58,62)', 'rgb(72,176,108)']);
+      if (tier >= 3) finishSound(80); else if (tier === 2) finishSound(60); else if (tier === 1) finishSound(30); else Sfx.play('thock-1', { rate: 1.15, vol: 0.9 });
+      setTimeout(function () { epTip.classList.remove('on'); }, 450);
+    }
+    function frame(ts) {
+      if (cancelled) return;
+      if (start === null) start = ts + START;
+      var t = ts - start, dt = last === null ? 16 : Math.min(50, ts - last); last = ts;
+      if (t < 0) { requestAnimationFrame(frame); return; }
+      if (!geo) geo = geoOf();
+      ctx.clearRect(0, 0, W, H);
+      var tr = epTrack.getBoundingClientRect(), tipX = tr.left + tr.width * exShown, tipY = tr.top + tr.height / 2;
+      dots.forEach(function (d) {
+        if (d.done || t < d.spawn) return;
+        if (d.x === null) {                                          // pops up somewhere inside the country
+          Sfx.play(['thock-1', 'thock-2', 'thock-3', 'thock-7', 'thock-6'][Math.min(4, tier + (Math.random() < 0.5 ? 0 : 1))], { rate: (0.85 + 0.5 * d.i / nDots) * (1 + tier * 0.05), vol: 0.7, gap: 28 });
+          var fresh = exInside(pathEl, geo.mr); if (fresh.length) geo.pts = fresh;
+          if (geo.pts.length) {
+            var best = null, bd = -1;
+            for (var ci = 0; ci < 14; ci++) {
+              var cp = geo.pts[Math.floor(Math.random() * geo.pts.length)], md = 1e9;
+              dots.forEach(function (o) { if (o.x !== null) md = Math.min(md, Math.hypot(o.x - cp.x, o.y - cp.y)); });
+              if (md > bd) { bd = md; best = cp; }
+            }
+            d.x = best.x; d.y = best.y;
+          } else {                                                   // tiny state: ring around it
+            var ang = Math.random() * 6.2832, k = 0.85 + Math.random() * 0.55;
+            d.x = Math.max(geo.mr.left + 8, Math.min(geo.mr.right - 8, geo.cx + Math.cos(ang) * (geo.rx * k + 14)));
+            d.y = Math.max(geo.mr.top + 8, Math.min(geo.mr.bottom - 8, geo.cy + Math.sin(ang) * (geo.ry * k + 14)));
+          }
+        }
+        if (t < d.fly) {
+          var pu = Math.min(1, (t - d.spawn) / 240), pop = 1 + 1.7 * Math.pow(pu - 1, 3) + 0.7 * Math.pow(pu - 1, 2);
+          d.hx = d.x + Math.sin(t / 380 + d.ph) * 3; d.hy = d.y + Math.cos(t / 440 + d.ph) * 3;
+          drawDot(ctx, d.hx, d.hy, d.r * Math.max(0, pop), col, Math.min(1, pu * 3)); return;
+        }
+        var u = (t - d.fly) / d.life;
+        if (u >= 1) { d.done = true; arrived++; return; }
+        var m = u * u, dx = tipX - d.hx, dy = tipY - d.hy, len = Math.hypot(dx, dy) || 1, bend = d.bend * Math.sin(Math.PI * m);
+        drawDot(ctx, d.hx + dx * m + (-dy / len) * bend, d.hy + dy * m + (dx / len) * bend, d.r * (u > 0.88 ? (1 - u) / 0.12 : 1), col, 1);
+      });
+      if (arrived > lastArr) {                                       // each landing: a spark, a tick that rises with the bar, a kick
+        for (var q = lastArr; q < arrived; q++) { exSparks(parts, tipX, tipY, col, 3, false); Sfx.play('creamy', { rate: 0.85 + 0.65 * Math.min(1, exShown * 1.6 + q / nDots * 0.3), vol: 0.5, gap: 32 }); }
+        kick = Math.min(1, kick + 0.3 * (arrived - lastArr)); lastArr = arrived;
+      }
+      kick *= Math.pow(0.004, dt / 1000);
+      if (!finished) {
+        epTrack.style.transform = kick > 0.01 ? 'scaleY(' + (1 + 0.6 * kick).toFixed(3) + ')' : '';
+        var target = f0 + share * arrived / nDots;
+        exBarSet(Math.min(f1, exShown + (target - exShown) * Math.min(1, dt / 85)));
+        if (ms.length && exShown >= ms[0]) exMilestone(ms.shift(), tipX, tipY, parts, col);
+        if (arrived >= nDots && f1 - exShown < Math.max(0.0004, share * 0.02)) { while (ms.length) exMilestone(ms.shift(), tipX, tipY, parts, col); finishFx(tipX); }
+      }
+      var alive = exDrawParts(ctx, parts, dt);
+      if (!finished || alive) requestAnimationFrame(frame); else { cleanup(); }
+    }
+    requestAnimationFrame(frame);
+  }
+  function exFinale(f0) {                                            // 100 %: the bar sweeps to full, then the whole bar erupts
+    if (exFx) exFx.cancel();
+    if (reduceMotion) { exBarSet(1); epBox.classList.add('ep-done'); return; }
+    var cvs = exMakeCanvas(), ctx = cvs.ctx, W = cvs.W, H = cvs.H, parts = [], t0 = null, last = null, burst = false, cancelled = false, D = 1300;
+    var api = exFx = { cancel: function () { if (cancelled) return; cancelled = true; if (cvs.cv.parentNode) cvs.cv.parentNode.removeChild(cvs.cv); if (exFx === api) exFx = null; exBarSet(1); epTrack.style.transform = ''; epTip.classList.remove('on'); epBox.classList.add('ep-done'); } };
+    epTip.style.setProperty('--tc', '#ffffff'); epTip.classList.add('on');
+    var ticks = 0;
+    requestAnimationFrame(function frame(ts) {
+      if (cancelled) return;
+      if (t0 === null) t0 = ts; var t = ts - t0, dt = last === null ? 16 : Math.min(50, ts - last); last = ts;
+      ctx.clearRect(0, 0, W, H);
+      var p = Math.min(1, t / D), e = 1 - Math.pow(1 - p, 3), f = f0 + (1 - f0) * e;
+      exBarSet(p >= 1 ? 1 : Math.min(0.9999, f));
+      var tr = epTrack.getBoundingClientRect(), x = tr.left + tr.width * exShown, y = tr.top + tr.height / 2;
+      if (!burst) {
+        exSparks(parts, x, y, 'rgb(255,255,255)', 3, false); exSparks(parts, x, y, hslToRgb(exColor(Math.floor(exShown * 200), 202)), 2, true);
+        epTrack.style.transform = 'scaleY(' + (1.25 + 0.15 * Math.sin(t / 50)).toFixed(3) + ')';
+      }
+      while (ticks < 14 && p >= (ticks + 1) / 14) { ticks++; Sfx.play('creamy', { rate: 0.8 + ticks * 0.1, vol: 0.7, gap: 20 }); }
+      if (p >= 1 && !burst) {
+        burst = true; epTrack.style.transform = ''; epBox.classList.add('ep-done'); exPctPop('rgb(242,188,52)'); exRing('#fff', x); setTimeout(function () { exRing('#fff', x - 30); }, 150);
+        epFill.classList.add('sweep'); setTimeout(function () { epFill.classList.remove('sweep'); }, 1000);
+        exConfetti(parts, tr.left + tr.width * 0.25, y, 60, ['rgb(226,58,62)', 'rgb(242,188,52)', 'rgb(72,176,108)', 'rgb(255,255,255)']);
+        exConfetti(parts, tr.left + tr.width * 0.75, y, 60, ['rgb(58,128,222)', 'rgb(142,88,206)', 'rgb(242,188,52)', 'rgb(255,255,255)']);
+        setTimeout(function () { epTip.classList.remove('on'); }, 500);
+      }
+      var alive = exDrawParts(ctx, parts, dt);
+      if (!burst || alive) requestAnimationFrame(frame); else { if (cvs.cv.parentNode) cvs.cv.parentNode.removeChild(cvs.cv); if (exFx === api) exFx = null; }
+    });
+  }
   function exStart(fly) {
-    exLoad(); nbGhosts();
+    exLoad(); nbGhosts(); exBarInit();
     ex.order.forEach(function (n) { exPaint(n, false); });
     var last = ex.order[ex.order.length - 1];
     if (last) { pathById[last].classList.add('current'); addBevel(last); }
@@ -925,17 +1205,19 @@
     p.classList.remove('nbpop'); void p.getBoundingClientRect(); p.classList.add('nbpop');
     Sfx.play('thock-3', { rate: 0.8 + 0.6 * i / T, vol: 0.9 }); setTimeout(function () { Sfx.play('pop-bubble', { rate: 0.9 + 0.5 * i / T, vol: 0.65 }); }, 70);
     $('guess').value = '';
+    var f1 = exFracOf(ex.order), f0 = exFracOf(ex.order.slice(0, -1));
     if (ex.order.length >= T) {
       exRender(''); feedback(''); flyTo(fitTarget(s), 500);
-      setTimeout(function () { confettiSound(function (ms, id, o) { setTimeout(function () { Sfx.play(id, o); }, ms); }); screenFlash('rgb(255,255,255)', 100); resetView(); }, 700);
+      setTimeout(function () { confettiSound(function (ms, id, o) { setTimeout(function () { Sfx.play(id, o); }, ms); }); screenFlash('rgb(255,255,255)', 100); resetView(); exFinale(f0); }, 700);
       return;
     }
+    exCelebrate(s.name, hslToRgb(exColor(i, T)), f0, f1);
     flyTo(fitTarget(s), 700);
     exRender('✓ ' + s.name + ' · #' + (i + 1));
   }
   function exNewGame() {
     if (ex.order.length > 3 && !exArmed) { exArmed = 1; $('nbNew').textContent = 'Tap again to restart'; setTimeout(function () { if (exArmed) { exArmed = 0; $('nbNew').textContent = 'New game'; } }, 3000); return; }
-    ex = { order: [], wrong: 0 }; exSave(); clearPaint(); exStart(true); $('guess').value = '';
+    ex = { order: [], wrong: 0 }; exSave(); exH = { name: null, level: 0 }; clearPaint(); exStart(true); $('guess').value = '';
   }
 
   /* ---------- boot ---------- */
