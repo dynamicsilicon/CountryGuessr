@@ -67,6 +67,9 @@
   var mapLocked = false, lockTimer = null;
   function lockMap(ms) { mapLocked = true; clearTimeout(lockTimer); lockTimer = setTimeout(function () { mapLocked = false; }, ms); }
   function unlockMap() { mapLocked = false; clearTimeout(lockTimer); }
+  // The map is never really "frozen": the first touch / scroll / button press during the results animation fast-forwards it to its finished state and hands control back.
+  var skipResult = function () {};
+  function releaseMap() { if (mapLocked) { skipResult(); unlockMap(); } }
   function cancelAnim() { if (anim) { cancelAnimationFrame(anim); anim = null; } }
   function flyTo(t, ms) {
     cancelAnim();
@@ -183,14 +186,13 @@
   function dist(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
   function bindMap() {
     svg.addEventListener('pointerdown', function (e) {
-      if (mapLocked) return;
+      releaseMap();
       cancelAnim(); try { svg.setPointerCapture(e.pointerId); } catch (x) {}
       ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (ptrs.size === 1) { start = { x: e.clientX, y: e.clientY }; moved = false; downT = performance.now(); }
       if (ptrs.size === 2) { var a = Array.from(ptrs.values()); pinch = { d: dist(a[0], a[1]), w: view.w }; moved = true; }
     });
     svg.addEventListener('pointermove', function (e) {
-      if (mapLocked) return;
       var p = ptrs.get(e.pointerId); if (!p) return;
       var dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
       if (ptrs.size === 1) {
@@ -208,13 +210,13 @@
     }
     svg.addEventListener('pointerup', up); svg.addEventListener('pointercancel', up);
     svg.addEventListener('wheel', function (e) {
-      e.preventDefault(); if (mapLocked) return; cancelAnim();
+      e.preventDefault(); releaseMap(); cancelAnim();
       zoomAt(e.clientX, e.clientY, view.w * Math.exp(e.deltaY * (e.ctrlKey ? 0.01 : 0.0016)));
     }, { passive: false });
-    svg.addEventListener('dblclick', function (e) { if (mapLocked) return; zoomAt(e.clientX, e.clientY, view.w * 0.5); });
-    $('zin').addEventListener('click', function () { if (mapLocked) return; cancelAnim(); var r = mapWrap.getBoundingClientRect(); zoomAt(r.left + cw / 2, r.top + ch / 2, view.w * 0.6); });
-    $('zout').addEventListener('click', function () { if (mapLocked) return; cancelAnim(); var r = mapWrap.getBoundingClientRect(); zoomAt(r.left + cw / 2, r.top + ch / 2, view.w / 0.6); });
-    $('zreset').addEventListener('click', function () { if (!mapLocked) resetView(); });
+    svg.addEventListener('dblclick', function (e) { releaseMap(); zoomAt(e.clientX, e.clientY, view.w * 0.5); });
+    $('zin').addEventListener('click', function () { releaseMap(); cancelAnim(); var r = mapWrap.getBoundingClientRect(); zoomAt(r.left + cw / 2, r.top + ch / 2, view.w * 0.6); });
+    $('zout').addEventListener('click', function () { releaseMap(); cancelAnim(); var r = mapWrap.getBoundingClientRect(); zoomAt(r.left + cw / 2, r.top + ch / 2, view.w / 0.6); });
+    $('zreset').addEventListener('click', function () { releaseMap(); resetView(); });
     window.addEventListener('resize', function () { measure(); clampView(); applyView(); });
   }
   var tipEl = $('tip');
@@ -620,11 +622,16 @@
       }
       return out;
     }
-    var last = null;
+    var last = null, skipReq = false;
+    skipResult = function () { skipReq = true; };
     function frame(ts) {
       if (token !== animToken || box.hidden) { clean(); return; }
       if (start === null) start = ts + START_DELAY;
       var t = ts - start, dt = last === null ? 16 : Math.min(50, ts - last); last = ts;
+      if (skipReq && !finished) {                                   // user grabbed the map: land every dot now and jump to the finished state
+        skipReq = false; if (t < 0) { start = ts; }
+        t = Math.max(t, tB0 + dB + 1); arrived = nDots; dots.forEach(function (d) { d.done = true; });
+      }
       if (t < 0) { requestAnimationFrame(frame); return; }
       if (!geo) geo = countryGeo();
       var T = dest();
@@ -641,8 +648,7 @@
         if (d.x === null) {                                         // pops up somewhere around the country
           var tk = ['thock-1', 'thock-2', 'thock-3', 'thock-7', 'thock-6'], ti = Math.min(4, Math.floor(vis / 25) + (Math.random() < 0.5 ? 0 : 1));
           Sfx.play(tk[ti], { rate: (0.95 + Math.random() * 0.12) * (1 + vis / 400), vol: 0.75, gap: 40 });   // rarer answers: higher-pitched thocks
-          var fresh = insidePoints(geo.mr);                             // re-sample with the map's current position
-          if (fresh.length) geo.pts = fresh;
+          if (!geo.ptsT || ts - geo.ptsT > 160) { var fresh = insidePoints(geo.mr); geo.ptsT = ts; if (fresh.length) geo.pts = fresh; }   // re-sample with the map's current position (throttled: sampling is the costly part)
           if (geo.pts.length) {                                     // spread dots out: best of several random spots = farthest from the dots already placed
             var best = null, bd = -1;
             for (var ci = 0; ci < 14; ci++) {
@@ -1096,7 +1102,7 @@
         if (d.done || t < d.spawn) return;
         if (d.x === null) {                                          // pops up somewhere inside the country
           Sfx.play(['thock-1', 'thock-2', 'thock-3', 'thock-7', 'thock-6'][Math.min(4, tier + (Math.random() < 0.5 ? 0 : 1))], { rate: (0.85 + 0.5 * d.i / nDots) * (1 + tier * 0.05), vol: 0.7, gap: 28 });
-          var fresh = exInside(pathEl, geo.mr); if (fresh.length) geo.pts = fresh;
+          if (!geo.ptsT || ts - geo.ptsT > 160) { var fresh = exInside(pathEl, geo.mr); geo.ptsT = ts; if (fresh.length) geo.pts = fresh; }
           if (geo.pts.length) {
             var best = null, bd = -1;
             for (var ci = 0; ci < 14; ci++) {
