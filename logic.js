@@ -109,7 +109,7 @@
   function resolve(input, index) {
     var f = fold(input);
     if (!f) return { status: 'empty' };
-    if (AMBIGUOUS[f]) return { status: 'ambiguous', options: AMBIGUOUS[f] };
+    if (!index.el && AMBIGUOUS[f]) return { status: 'ambiguous', options: AMBIGUOUS[f] };
     var hit = index.keys.get(f);
     if (hit) return hit.noShape ? { status: 'noshape', state: hit } : { status: 'ok', state: hit, corrected: hit.name !== input.trim() && fold(hit.name) !== f };
     /* partial name typed ("united", "dominican"): suggest, never guess.
@@ -462,6 +462,7 @@
   };
   // ctx: { hist, uniqStack, name, score, rank, views }
   function combosFor(ctx) {
+    if (ctx.set === 'el') return combosForEl(ctx);
     var hist = ctx.hist || [], prev = hist.length ? hist[hist.length - 1] : null, prev2 = hist.length > 1 ? hist[hist.length - 2] : null, out = [];
     function add(id, label, mult) { out.push({ id: id, label: label, mult: Math.round(mult * 100) / 100, tip: COMBO_INFO[id] }); }
     if (ctx.uniqStack > 0) add('unique', 'Unique ×' + ctx.uniqStack, 1 + 0.05 * ctx.uniqStack);
@@ -481,6 +482,145 @@
     return out;
   }
 
+
+  /* ======================= ELEMENTS (periodic-table set) ======================= */
+  var EL_ALIASES = [['Aluminum', ['aluminium']], ['Cesium', ['caesium']], ['Sulfur', ['sulphur']], ['Mercury', ['quicksilver', 'hydrargyrum']],
+    ['Tungsten', ['wolfram']], ['Sodium', ['natrium']], ['Potassium', ['kalium']], ['Iron', ['ferrum']], ['Copper', ['cuprum']], ['Silver', ['argentum']],
+    ['Gold', ['aurum']], ['Lead', ['plumbum']], ['Tin', ['stannum']], ['Antimony', ['stibium']]];
+  function buildIndexEl(states) {
+    var keys = new Map(), byName = new Map();
+    states.forEach(function (s) { byName.set(s.name, s); });
+    function add(k, s) { k = fold(k); if (k && !keys.has(k)) keys.set(k, s); }
+    states.forEach(function (s) { add(s.name, s); });
+    states.forEach(function (s) { add(s.sym, s); });                        // symbols: "Fe", "au" ... (names win a clash)
+    EL_ALIASES.forEach(function (a) { var s = byName.get(a[0]); if (s) a[1].forEach(function (v) { add(v, s); }); });
+    return { keys: keys, byName: byName, el: true };
+  }
+  function per(s) { var z = s.z; return z <= 2 ? 1 : z <= 10 ? 2 : z <= 18 ? 3 : z <= 36 ? 4 : z <= 54 ? 5 : z <= 86 ? 6 : 7; }
+  var PERIODS = [0, 1, 2, 3, 4, 5, 6, 7];
+  function buildPromptDefsEl() {
+    var d = [], letters = 'abcdefghijklmnopqrstuvwxyz'.split('');
+    function add(id, text, neg, test, group) { var o = { id: id, text: text, neg: neg, test: test }; if (group) o.group = true; d.push(o); }
+    function has(v) { return v !== null && v !== undefined; }
+    letters.forEach(function (ch) {
+      var U = ch.toUpperCase();
+      add('start-' + ch, 'Name an element whose name starts with the letter *' + U + '*', "doesn't start with " + U, function (s) { return s.L[0] === ch; });
+      add('end-' + ch, 'Name an element whose name ends with the letter *' + U + '*', "doesn't end with " + U, function (s) { return s.L[s.L.length - 1] === ch; });
+      add('has-' + ch, 'Name an element whose name contains the letter *' + U + '*', "has no " + U, function (s) { return s.L.indexOf(ch) >= 0; });
+      add('not-' + ch, 'Name an element whose name does *not* contain the letter *' + U + '*', "contains the letter " + U, function (s) { return s.L.indexOf(ch) < 0; });
+      add('sym-' + ch, 'Name an element whose *symbol* starts with *' + U + '*', "has a symbol that doesn't start with " + U, function (s) { return s.sym[0].toLowerCase() === ch; });
+    });
+    [['ium', 'ium'], ['um', 'um'], ['on', 'on'], ['ine', 'ine'], ['gen', 'gen']].forEach(function (p) {
+      add('suf-' + p[0], 'Name an element whose name ends in *“-' + p[1] + '”*', 'doesn\'t end in “-' + p[1] + '”', function (s) { return s.L.slice(-p[0].length) === p[0]; });
+    });
+    add('v-end', 'Name an element whose name ends in a *vowel*', "doesn't end in a vowel", function (s) { return VOWELS.indexOf(s.L[s.L.length - 1]) >= 0; });
+    add('c-end', 'Name an element whose name ends in a *consonant*', "doesn't end in a consonant", function (s) { return VOWELS.indexOf(s.L[s.L.length - 1]) < 0; });
+    add('v-start', 'Name an element whose name starts with a *vowel*', "doesn't start with a vowel", function (s) { return VOWELS.indexOf(s.L[0]) >= 0; });
+    add('c-start', 'Name an element whose name starts with a *consonant*', "doesn't start with a consonant", function (s) { return VOWELS.indexOf(s.L[0]) < 0; });
+    add('double', 'Name an element with a *double letter* in its name (like the “ll” in Tellurium)', "has no double letter", function (s) { return /(.)\1/.test(s.L); });
+    for (var n = 4; n <= 12; n++) {
+      (function (n) {
+        add('min-' + n, 'Name an element with *at least ' + n + ' letters* in its name', "has fewer than " + n + " letters", function (s) { return s.L.length >= n; });
+        add('max-' + n, 'Name an element with *' + n + ' letters or fewer* in its name', "has more than " + n + " letters", function (s) { return s.L.length <= n; });
+      })(n);
+    }
+    // melting / boiling points (known values only), shown in °C
+    [0, 500, 1000, 1500, 2000].forEach(function (t) {
+      add('mp-gt-' + t, 'Name an element that melts *above ' + t + ' °C*', "doesn't melt above " + t + " °C (or has no known melting point)", function (s) { return has(s.mp) && s.mp > t; });
+    });
+    [-200, -100, 0, 100, 300, 700, 1000, 1500].forEach(function (t) {
+      add('mp-lt-' + t, 'Name an element that melts *below ' + t + ' °C*', "doesn't melt below " + t + " °C (or has no known melting point)", function (s) { return has(s.mp) && s.mp < t; });
+    });
+    [1000, 2000, 3000, 4000].forEach(function (t) {
+      add('bp-gt-' + t, 'Name an element that boils *above ' + t + ' °C*', "doesn't boil above " + t + " °C (or has no known boiling point)", function (s) { return has(s.bp) && s.bp > t; });
+    });
+    [-100, 0, 500, 1000].forEach(function (t) {
+      add('bp-lt-' + t, 'Name an element that boils *below ' + t + ' °C*', "doesn't boil below " + t + " °C (or has no known boiling point)", function (s) { return has(s.bp) && s.bp < t; });
+    });
+    [5, 8, 10, 15, 20].forEach(function (t) {
+      add('d-gt-' + t, 'Name an element *denser than ' + t + ' g/cm³*', "isn't denser than " + t + " g/cm³ (or has no measured density)", function (s) { return has(s.dens) && s.dens > t; });
+    });
+    [1, 2, 3].forEach(function (t) {
+      add('d-lt-' + t, 'Name an element *less dense than ' + t + ' g/cm³*', "isn't less dense than " + t + " g/cm³", function (s) { return has(s.dens) && s.dens < t; });
+    });
+    // state, family, period
+    var G2 = [
+      ['gas', 'Name an element that is a *gas* at room temperature', "isn't a gas at room temperature", function (s) { return s.gas; }],
+      ['solid', 'Name an element that is a *solid* at room temperature', "isn't a solid at room temperature (or is unconfirmed)", function (s) { return s.solid; }],
+      ['lan', 'Name a *lanthanide*', "isn't a lanthanide", function (s) { return s.lan; }],
+      ['act', 'Name an *actinide*', "isn't an actinide", function (s) { return s.act; }],
+      ['fblock', 'Name a *lanthanide or actinide* (the two rows under the table)', "isn't a lanthanide or actinide", function (s) { return s.lan || s.act; }],
+      ['tm', 'Name a *transition metal* (groups 3–12)', "isn't a transition metal", function (s) { return s.tm; }],
+      ['ae', 'Name an *alkali or alkaline-earth metal* (groups 1–2, not hydrogen)', "isn't in group 1 or 2", function (s) { return s.ae; }],
+      ['nonmetal', 'Name a *nonmetal* (including the noble gases)', "isn't a nonmetal", function (s) { return s.nonmetal; }],
+      ['pd2', 'Name an element in *period 2* (the second row of the table)', "isn't in period 2", function (s) { return per(s) === 2; }],
+      ['pd3', 'Name an element in *period 3*', "isn't in period 3", function (s) { return per(s) === 3; }],
+      ['pd4', 'Name an element in *period 4*', "isn't in period 4", function (s) { return per(s) === 4; }],
+      ['pd5', 'Name an element in *period 5*', "isn't in period 5", function (s) { return per(s) === 5; }],
+      ['pd6', 'Name an element in *period 6*', "isn't in period 6", function (s) { return per(s) === 6; }],
+      ['pd7', 'Name an element in *period 7*', "isn't in period 7", function (s) { return per(s) === 7; }],
+      ['pd-123', 'Name an element in *period 1, 2 or 3* (the top three rows)', "isn't in the top three periods", function (s) { return per(s) <= 3; }],
+      ['pd-45', 'Name an element in *period 4 or 5*', "isn't in period 4 or 5", function (s) { return per(s) === 4 || per(s) === 5; }],
+      ['pd-67', 'Name an element in *period 6 or 7* (the bottom two periods)', "isn't in period 6 or 7", function (s) { return per(s) >= 6; }],
+      ['pd-even', 'Name an element in an *even-numbered period* (2, 4 or 6)', "is in an odd-numbered period", function (s) { return per(s) % 2 === 0; }],
+      ['pd-odd', 'Name an element in an *odd-numbered period* (1, 3, 5 or 7)', "is in an even-numbered period", function (s) { return per(s) % 2 === 1; }],
+      ['pd-3up', 'Name an element in *period 3 or lower down the table* (period 3–7)', "is in period 1 or 2", function (s) { return per(s) >= 3; }],
+      ['pd-with-carbon', 'Name an element in the *same period as Carbon*', "isn't in the same period as Carbon", function (s) { return per(s) === PERIODS[2] && s.name !== 'Carbon'; }],
+      ['pd-with-sodium', 'Name an element in the *same period as Sodium*', "isn't in the same period as Sodium", function (s) { return per(s) === PERIODS[3] && s.name !== 'Sodium'; }],
+      ['pd-with-iron', 'Name an element in the *same period as Iron*', "isn't in the same period as Iron", function (s) { return per(s) === PERIODS[4] && s.name !== 'Iron'; }],
+      ['pd-with-silver', 'Name an element in the *same period as Silver*', "isn't in the same period as Silver", function (s) { return per(s) === PERIODS[5] && s.name !== 'Silver'; }],
+      ['pd-with-gold', 'Name an element in the *same period as Gold*', "isn't in the same period as Gold", function (s) { return per(s) === PERIODS[6] && s.name !== 'Gold'; }],
+      ['pd-with-uranium', 'Name an element in the *same period as Uranium*', "isn't in the same period as Uranium", function (s) { return per(s) === PERIODS[7] && s.name !== 'Uranium'; }],
+      ['rad', 'Name an element with *no stable isotopes*', "has at least one stable isotope", function (s) { return s.rad; }],
+      ['anc', 'Name an element *known since antiquity*', "wasn't known since antiquity", function (s) { return s.anc; }],
+      ['y-pre1800', 'Name an element *discovered before 1800* (or known since antiquity)', "wasn't discovered before 1800", function (s) { return s.year !== null && s.year < 1800; }],
+      ['y-1800s', 'Name an element *discovered in the 1800s*', "wasn't discovered in the 1800s", function (s) { return s.year >= 1800 && s.year < 1900; }],
+      ['y-1900s', 'Name an element *discovered in the 1900s or later*', "was discovered before 1900", function (s) { return s.year >= 1900; }],
+      ['y-1950', 'Name an element *discovered in 1950 or later*', "was discovered before 1950", function (s) { return s.year >= 1950; }],
+      ['person', 'Name an element *named after a person*', "isn't named after a person", function (s) { return s.person; }],
+      ['place', 'Name an element *named after a place* (a country, city, region or village)', "isn't named after a place", function (s) { return s.place; }],
+      ['symdiff', 'Name an element whose *symbol doesn’t match its English name* (like Au for gold)', "has a symbol that matches its English name", function (s) { return s.symdiff; }],
+      ['single', 'Name an element with a *one-letter symbol*', "has a two-letter symbol", function (s) { return s.single; }]
+    ];
+    G2.forEach(function (g) { add(g[0], g[1], g[2], g[3], true); });
+    return d;
+  }
+  function buildPromptsEl(states) {
+    var out = [];
+    buildPromptDefsEl().forEach(function (def) {
+      def.valid = states.filter(def.test); def.N = def.valid.length;
+      if (def.N >= 8 && def.N <= 105) out.push(def);
+    });
+    return out;
+  }
+  var COMBO_INFO_EL = {
+    unique: 'each new element in your current cycle adds a stack (+0.05× each); repeating an element resets it',
+    triple: 'three answers in a row over 50 raw points',
+    comeback: 'over 75 right after an answer under 15',
+    perfect: 'the rarest possible answer twice in a row',
+    genius: 'fewer than 1 million Wikipedia views',
+    knower: 'fewer than 1.8 million Wikipedia views',
+    longname: 'a name with 9+ letters: +0.02x per letter from 1.02x at 9',
+    soup: '6+ different letters in the name: +0.03x per letter from 1.03x at 6',
+    vowels: '4+ vowels in the name: +0.02x per vowel from 1.02x at 4'
+  };
+  function combosForEl(ctx) {
+    var hist = ctx.hist || [], prev = hist.length ? hist[hist.length - 1] : null, prev2 = hist.length > 1 ? hist[hist.length - 2] : null, out = [];
+    function add(id, label, mult) { out.push({ id: id, label: label, mult: Math.round(mult * 100) / 100, tip: COMBO_INFO_EL[id] }); }
+    if (ctx.uniqStack > 0) add('unique', 'Unique ×' + ctx.uniqStack, 1 + 0.05 * ctx.uniqStack);
+    if (prev && prev2 && prev.score > 50 && prev2.score > 50 && ctx.score > 50) add('triple', 'Triple-Trouble', 1.5);
+    if (prev && prev.score < 15 && ctx.score > 75) add('comeback', 'Comeback', 1.2);
+    if (prev && prev.top && ctx.rank === 1) add('perfect', 'Double-Perfect', 2);
+    if (ctx.views < 1e6) add('genius', 'Niche-Genius', 1.3); else if (ctx.views < 1.8e6) add('knower', 'Niche-Knower', 1.2);
+    var nl = fold(ctx.name).replace(/[^a-z]/g, ''), uniq = {}, vw = 0, i;
+    for (i = 0; i < nl.length; i++) { uniq[nl[i]] = 1; if ('aeiou'.indexOf(nl[i]) >= 0) vw++; }
+    var nu = Object.keys(uniq).length;
+    if (nl.length >= 9) add('longname', 'Long Name', 1.02 + 0.02 * (nl.length - 9));
+    if (nu >= 6) add('soup', 'Alphabet soup', 1.03 + 0.03 * (nu - 6));
+    if (vw >= 4) add('vowels', 'Vowel Stacker', 1.02 + 0.02 * (vw - 4));
+    return out;
+  }
+
   /* ---------- projection (Natural Earth, same formula as the build script) ---------- */
   function project(lon, lat) {
     var l = lon * Math.PI / 180, p = lat * Math.PI / 180, p2 = p * p, p4 = p2 * p2;
@@ -490,7 +630,7 @@
     ];
   }
 
-  var api = { fold: fold, ALIASES: ALIASES, prepare: prepare, buildIndex: buildIndex, resolve: resolve, osa: osa,
+  var api = { buildIndexEl: buildIndexEl, buildPromptsEl: buildPromptsEl, fold: fold, ALIASES: ALIASES, prepare: prepare, buildIndex: buildIndex, resolve: resolve, osa: osa,
               buildPrompts: buildPrompts, GROUPS: G, scoreFor: scoreFor, scoreColor: scoreColor, project: project, combosFor: combosFor, uniqStep: uniqStep, ISLAND: ISLAND, CITY1000: CITY1000, CITY100: CITY100, POP100: POP100 };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Logic = api;
 })(typeof self !== 'undefined' ? self : this);

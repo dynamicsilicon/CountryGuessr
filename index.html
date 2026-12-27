@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-visual">
 <title>Offbeat — a country guessing game</title>
 <meta name="description" content="Offbeat: a minimalist world-map country guessing game with three modes — Niche Picker, Neighbours and Explore.">
 <meta name="theme-color" content="#f6f3ec">
@@ -12,7 +12,7 @@
 <body>
 <div id="app">
   <header>
-    <div class="left"><div class="brand">Offbeat</div><button id="modesBtn" class="modepill" type="button" aria-haspopup="dialog" aria-expanded="false">Niche Picker <svg viewBox="0 0 10 6" width="9" height="6"><path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button></div>
+    <div class="left"><div class="brand">Offbeat</div><button id="modesBtn" class="modepill" type="button" aria-haspopup="dialog" aria-expanded="false">Niche Picker <svg viewBox="0 0 10 6" width="9" height="6"><path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button><button id="setBtn" class="modepill" type="button" aria-haspopup="dialog" aria-label="Switch between countries and elements" aria-expanded="false">Countries <svg viewBox="0 0 10 6" width="9" height="6"><path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button></div>
     <div class="right">
       <span id="stat" class="stat">Round 1 · 0 pts</span>
       <button id="sfxBtn" class="icon" type="button" aria-label="Mute sound effects" aria-pressed="false"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9v6h4l5 4V5L8 9H4z" fill="currentColor"/><path class="w" d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/><path class="x" d="M17 9l5 6M22 9l-5 6"/></svg></button>
@@ -46,17 +46,26 @@
       <input id="guess" type="text" inputmode="text" enterkeyhint="go" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Type a country…" aria-label="Your answer">
       <button id="submit" type="submit">Submit</button>
     </form>
-    <button id="skip" class="link" type="button">Skip this prompt</button>
+    <div class="nichebar"><button id="skip" class="link" type="button">Skip this prompt</button><button id="nicheHint" class="link" type="button">Hint</button></div>
     <div id="nbBar" class="nbbar"><button id="nbHint" class="link" type="button">Hint</button><button id="nbNew" class="link" type="button">New game</button></div>
     <div id="result" hidden></div>
   </footer>
 
+  <aside id="sets" hidden>
+    <div class="sheet">
+      <h2>What are you guessing?</h2>
+      <button class="modecard" type="button" data-set="co"><b>Countries</b><span>The 201 countries of the world on a map.</span></button>
+      <button class="modecard" type="button" data-set="el"><b>Elements</b><span>All 118 elements on the periodic table, with the same three game modes.</span></button>
+      <div class="row"><button id="setsClose" type="button" class="primary">Close</button></div>
+    </div>
+  </aside>
+
   <aside id="modes" hidden>
     <div class="sheet">
       <h2>Game modes</h2>
-      <button class="modecard" type="button" data-mode="niche"><b>Niche Picker</b><span>Answer each prompt with a country — the more obscure your pick, the more points you score.</span></button>
-      <button class="modecard" type="button" data-mode="nb"><b>Neighbours</b><span>Pick a starting country, then keep naming countries that border your growing territory until the whole world is filled in.</span></button>
-      <button class="modecard" type="button" data-mode="ex"><b>Explore</b><span>Name countries in any order. Each one lights up in the next colour of the rainbow — the first is red, the last turns white — and fills a world-progress bar by its size.</span></button>
+      <button class="modecard" type="button" data-mode="niche"><b>Niche Picker</b><span data-el="Answer each prompt with an element — the more obscure your pick, the more points you score.">Answer each prompt with a country — the more obscure your pick, the more points you score.</span></button>
+      <button class="modecard" type="button" data-mode="nb"><b>Neighbours</b><span data-el="Pick a starting element, then keep naming elements that touch your growing territory until the whole table is filled in.">Pick a starting country, then keep naming countries that border your growing territory until the whole world is filled in.</span></button>
+      <button class="modecard" type="button" data-mode="ex"><b>Explore</b><span data-el="Name elements in any order. Each one lights up in the next colour of the rainbow — the first is red, the last turns white — and fills the progress bar by an equal share.">Name countries in any order. Each one lights up in the next colour of the rainbow — the first is red, the last turns white — and fills a world-progress bar by its size.</span></button>
       <div class="row"><button id="modesClose" type="button" class="primary">Close</button></div>
     </div>
   </aside>
@@ -64,15 +73,25 @@
   <aside id="about" hidden>
     <div class="sheet">
       <h2>How it works</h2>
+      <div id="aboutCo">
       <p>Each prompt asks for a country. Guess as often as you like — your round ends when you name a valid one. The more obscure your answer, the more points you get.</p>
       <p><b>Neighbours mode.</b> Pick any country to start. After that, any country that neighbours one of your filled countries is a valid answer, and the game ends when all 201 are filled. Neighbours share a land border (overseas territories count, so France borders Brazil through French Guiana and Spain borders Morocco through Ceuta). A few famous sea crossings also count: UK–France, Denmark–Sweden, Russia–US across the Bering Strait, Egypt–Saudi Arabia, Egypt–Jordan, Yemen–Djibouti and Eritrea, Estonia–Finland, Australia–New Zealand, Italy–Malta, Turkey–Cyprus and Iceland–UK. Countries with no land border at all (island nations, plus Australia and Singapore) neighbour every country within 150 km of sea, or within 1.3× the distance to their closest country. Tiny countries show as dots, grey until you fill them.</p>
       <p><b>Explore mode.</b> Name any of the 201 countries, in any order. Each correct answer takes the next colour along a rainbow (red, orange, yellow, green, blue, purple) based on how many you have named so far, and the final country turns white. Small countries appear as grey dots until you name them. A progress bar tracks how much of the world’s land you have explored: every country adds its share of total land area (overseas territories included), so Russia is worth far more than Malta, and the bar fills as dots stream out of the country you just named. Hint flashes a country you haven’t named yet.</p>
       <p><b>Territories.</b> Dependencies and island colonies (Puerto Rico, Guam, Greenland, the Falklands, French Polynesia, Aruba and so on) light up in the same colour as the country they belong to. They don't get dots and aren't part of the zoom, and territories that count as part of the mainland shape (French Guiana, Hawaii, Réunion...) are unchanged.</p>
       <p><b>Score</b> = 100 × ln(V<sub>max</sub> ÷ V) ÷ ln(V<sub>max</sub> ÷ V<sub>min</sub>), where V is a country's English Wikipedia pageviews over the last 12 months, and V<sub>max</sub> / V<sub>min</sub> are the most and least viewed countries that also fit the prompt. The most-viewed valid answer scores 0, the least-viewed scores 100.</p>
-      <p id="aboutData" class="small"></p>
-      <p class="small">The 205 states come from Wikipedia's <em>List of sovereign states</em>. Abkhazia, South Ossetia and Transnistria are left out because the map data has no separate shape for them, and the Sahrawi Arab Democratic Republic is left out too: like Google Maps, the map shows Western Sahara as disputed, unclaimed-looking land rather than a country, so 201 are playable. Territories and dependencies are drawn as neutral land. Letter prompts use the short names from that list (e.g. both Congos start with C, the Bahamas with B). Map: Natural Earth.</p>
+      </div>
+      <div id="aboutEl" hidden>
+      <p>Each prompt asks for an element. Guess as often as you like — your round ends when you name a valid one. The more obscure your answer, the more points you get. Names, symbols and the usual alternate spellings all work (aluminium, caesium, sulphur, Fe, Au…).</p>
+      <p><b>Neighbours mode.</b> Pick any element to start. After that, any element that sits directly beside or above or below one of your filled elements is a valid answer, and the game ends when all 118 are filled. The two rows under the table connect to the main table the way you would expect: barium touches lanthanum, lutetium touches hafnium, radium touches actinium and lawrencium touches rutherfordium. Hydrogen and helium only touch lithium and neon.</p>
+      <p><b>Explore mode.</b> Name any of the 118 elements, in any order. Each correct answer takes the next colour along a rainbow (red, orange, yellow, green, blue, purple) based on how many you have named so far, and the final element turns white. Every element adds an equal 1/118 of the progress bar. Hint flashes an element you haven’t named yet.</p>
+      <p><b>Score</b> = 100 × ln(V<sub>max</sub> ÷ V) ÷ ln(V<sub>max</sub> ÷ V<sub>min</sub>), where V is an element's total English Wikipedia pageviews and V<sub>max</sub> / V<sub>min</sub> are the most and least viewed elements that also fit the prompt. The most-viewed valid answer scores 0, the least-viewed scores 100.</p>
+      </div>
+<p id="aboutData" class="small"></p>
+      <div id="aboutCo2"><p class="small">The 205 states come from Wikipedia's <em>List of sovereign states</em>. Abkhazia, South Ossetia and Transnistria are left out because the map data has no separate shape for them, and the Sahrawi Arab Democratic Republic is left out too: like Google Maps, the map shows Western Sahara as disputed, unclaimed-looking land rather than a country, so 201 are playable. Territories and dependencies are drawn as neutral land. Letter prompts use the short names from that list (e.g. both Congos start with C, the Bahamas with B). Map: Natural Earth.</p>
       <p class="small"><b>Category rules.</b> Memberships (NATO, EU, eurozone, Schengen, BRICS, OPEC, ASEAN, Arab League, Commonwealth, OECD, CARICOM) are as of Nov 2026: Bulgaria is in the euro, the UAE has left OPEC, Timor-Leste is in ASEAN, and BRICS counts Saudi Arabia (its status is reported inconsistently). Hosts are countries, so England, Scotland and Wales count as the United Kingdom, West Germany as Germany, the USSR as Russia and Yugoslavia (Sarajevo 1984) as Bosnia and Herzegovina. Continents are lenient for transcontinental countries: Russia, Turkey, Kazakhstan, Cyprus, Georgia, Armenia and Azerbaijan count as both Europe and Asia; Egypt is Africa only; Indonesia is Asia only; Mexico and Panama are North America. "Scandinavian" is strictly Denmark, Norway and Sweden (Nordic adds Finland and Iceland). Coastlines: the Atlantic includes the Caribbean, Gulf of Mexico, North Sea and Gulf of Guinea; the Pacific includes the South China Sea; the Indian Ocean includes the Arabian Sea, Persian Gulf, Bay of Bengal and Andaman Sea; the Mediterranean, Black, Baltic, Red and Caspian seas are listed separately; Denmark counts for the Arctic through Greenland. Island countries are those whose whole territory is islands, so countries that share an island (Ireland, the UK, Haiti, the Dominican Republic, Indonesia, Malaysia, Brunei, Papua New Guinea, Timor-Leste) and Australia are not counted. Landlocked includes Kosovo, and the Caspian-only states Azerbaijan, Kazakhstan and Turkmenistan. Flags: colours are those visible on the current national flag (stripes, fields and main symbols, not the fine detail inside coats of arms); Afghanistan counts as white and black, Syria as green, white, black and red, and "star" includes the Star of David; saltires (Burundi, Jamaica) are not crosses. History: "Roman" is the empire at its height (AD 117), "Ottoman", "Mongol" and "Persian" mean any territory ever ruled, "British" covers colonies, protectorates and mandates, WWI counts dominions and colonies of the combatants, and "occupied by Nazi Germany" includes annexed or partly occupied countries. Billionaires use the Forbes list of March 2026. Any category with fewer than 10 valid answers is left out of the game.</p>
       <p><b>Combos.</b> After the raw score, bonus multipliers can stack. <b>Unique</b>: every new country in your current cycle adds a stack worth +0.05× (four different countries in a row = 3 stacks = 1.15×); repeating a country in the cycle resets the stacks and starts a fresh cycle. <b>Triple-Trouble</b> ×1.5 (three answers in a row over 50 raw points). <b>Comeback</b> ×1.2 (over 75 right after an answer under 15). <b>Double-Perfect</b> ×2 (the rarest possible answer twice in a row). <b>Niche-Genius</b> ×1.3 (under 1 million Wikipedia views) or <b>Niche-Knower</b> ×1.2 (under 2 million) — never both. <b>Island in the Rough</b> ×1.02 (the country has island territory, e.g. Hawaii, Tasmania, Zanzibar; my own list, so borderline cases exist). <b>City Super</b> ×1.05 (100+ official towns/cities) or <b>City Supremacy</b> ×1.1 (1,000+), never both; <b>Long Name</b> (8+ letters: 1.02× plus 0.02× per extra letter); <b>Alphabet soup</b> (5+ different letters: 1.03× plus 0.03× per extra); <b>Vowel Stacker</b> (2+ vowels: 1.02× plus 0.02× per extra); <b>Popularity</b> (over 100 million people: 1.05× plus 0.01× per extra 100 million, max 1.15×). Name-based combos use the name as displayed, letters only. Town counts are my own rough tally of each country’s official municipal units and populations are ~2025 estimates, so borderline countries can be debated.</p>
+      </div>
+      <p id="aboutElSmall" class="small" hidden>The 118 elements are laid out as on the standard table, with lanthanides and actinides in the two rows underneath (57–71 and 89–103 stand in for them in the main grid). Pageviews are summed month by month from July 2015, the earliest month Wikimedia’s data goes back to; nihonium, tennessine and oganesson were only named in 2016 so their counts start in June 2016. Prompts use properties at room temperature and standard pressure; elements without a measured value (for example the melting point of carbon or helium, which don’t melt at normal pressure, or the density of superheavy elements) are left out of those prompts. “Named after a person/place” follows each element’s Wikipedia article. Combos: <b>Unique</b> (+0.05× per new element in your cycle), <b>Triple-Trouble</b> ×1.5, <b>Comeback</b> ×1.2, <b>Double-Perfect</b> ×2, <b>Niche-Genius</b> ×1.3 (under 1 million views) or <b>Niche-Knower</b> ×1.2 (under 1.8 million), <b>Long Name</b>, <b>Alphabet soup</b> and <b>Vowel Stacker</b>.</p>
       <div class="row"><button id="aboutClose" type="button" class="primary">Close</button><button id="resetScore" type="button" class="link">Reset score</button></div>
     </div>
   </aside>

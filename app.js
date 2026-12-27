@@ -14,7 +14,16 @@
   var roundDone = false, lastPromptId = null, currentName = null;
 
   /* ---------- storage (convenience only; may be unavailable) ---------- */
-  var KEY = 'offbeat:v1';
+  var SET_KEY = 'offbeat:set', SET = 'co';
+  try { if (localStorage.getItem(SET_KEY) === 'el') SET = 'el'; } catch (e) {}
+  var EL = SET === 'el', PFX = EL ? 'offbeat:el:' : 'offbeat:';
+  /* the same text serves both sets: country words become element words */
+  function W(s) {
+    if (!EL || typeof s !== 'string') return s;
+    return s.replace(/\bcountries\b/g, 'elements').replace(/\bCountries\b/g, 'Elements').replace(/\ba country\b/g, 'an element').replace(/\bA country\b/g, 'An element')
+      .replace(/\bcountry\b/g, 'element').replace(/\bCountry\b/g, 'Element').replace(/\bthe whole world\b/g, 'the whole table').replace(/\bthe whole map\b/g, 'the whole table').replace(/\bon the map\b/g, 'on the table');
+  }
+  var KEY = PFX + 'v1';
   function loadStats() { try { var s = JSON.parse(localStorage.getItem(KEY)); if (s && typeof s.rounds === 'number') { stats = s; if (!stats.hist) stats.hist = []; if (!stats.uniq) stats.uniq = { set: [], stack: 0 }; } } catch (e) {} }
   function saveStats() { try { localStorage.setItem(KEY, JSON.stringify(stats)); } catch (e) {} }
 
@@ -37,6 +46,7 @@
   }
   /* "*bold*" segments -> <strong>, built with DOM (no innerHTML) */
   function setRich(node, text) {
+    text = W(text);
     node.textContent = '';
     text.split('*').forEach(function (part, i) {
       if (!part) return;
@@ -47,12 +57,13 @@
   /* ---------- map: view state ---------- */
   var WORLD, view = { cx: 0, cy: 0, w: 1 }, cw = 1, ch = 1, anim = null;
   function initWorld() {
+    if (DATA.world) { var q = DATA.world; WORLD = { x0: q.x0, x1: q.x1, y0: q.y0, y1: q.y1, w: q.x1 - q.x0, h: q.y1 - q.y0, cx: (q.x0 + q.x1) / 2, cy: (q.y0 + q.y1) / 2 }; return; }
     var px = Logic.project(180, 0)[0] * Q, yt = Logic.project(0, 84)[1] * Q, yb = Logic.project(0, -57)[1] * Q;
     WORLD = { x0: -px, x1: px, y0: yb, y1: yt, w: 2 * px, h: yt - yb, cx: 0, cy: (yt + yb) / 2 };
   }
   function measure() { var r = mapWrap.getBoundingClientRect(); cw = Math.max(1, r.width); ch = Math.max(1, r.height); }
   function clampView() {
-    var wMax = Math.max(WORLD.w, WORLD.h * cw / ch), wMin = 2.5e4;
+    var wMax = Math.max(WORLD.w, WORLD.h * cw / ch), wMin = (DATA.world && DATA.world.wMin) || 2.5e4;
     view.w = Math.max(wMin, Math.min(wMax, view.w));
     var h = view.w * ch / cw;
     view.cx = view.w >= WORLD.w ? WORLD.cx : Math.max(WORLD.x0 + view.w / 2, Math.min(WORLD.x1 - view.w / 2, view.cx));
@@ -97,7 +108,7 @@
   }
   function fitTarget(s) {
     var b = s.view, bw = b[2] - b[0], bh = b[3] - b[1];
-    var minW = (s.markers && s.markers.length) ? 2.5e5 : 0.8e5;
+    var minW = DATA.world ? DATA.world.minW : (s.markers && s.markers.length) ? 2.5e5 : 0.8e5;
     var w = Math.max(bw * 1.9, bh * 1.9 * cw / ch, minW);
     return { cx: (b[0] + b[2]) / 2, cy: (b[1] + b[3]) / 2, w: w };
   }
@@ -136,13 +147,33 @@
       var t = sv('path', { d: s.terr, class: 'terr', 'data-name': s.name }); terrG.appendChild(t); terrEls[s.name] = t;
     });
     flip.appendChild(terrG); flip.appendChild(statesG); flip.appendChild(marksG); svg.appendChild(flip);
+    labelEls = {}; ctxLbls = [];
+    if (EL) {                                                        // periodic table: symbol + atomic number on every element once named
+      labelsG = sv('g', { class: 'lbls' });
+      (DATA.ctxLabels || []).forEach(function (c) { var t = sv('text', { x: 0, y: 0, transform: 'translate(' + c.x + ' ' + (-c.y) + ') scale(1000)', class: 'ctxlbl', 'text-anchor': 'middle', 'dominant-baseline': 'central' }); t.textContent = c.t; svg.appendChild(t); ctxLbls.push(t); });
+      states.forEach(function (s) {
+        var cx = (s.bbox[0] + s.bbox[2]) / 2, cy = (s.bbox[1] + s.bbox[3]) / 2, g = sv('g', { class: 'lbl', transform: 'translate(' + cx + ' ' + cy + ') scale(1000 -1000)' });
+        var n = sv('text', { x: -39, y: -27, class: 'lz' }); n.textContent = s.z;
+        var t = sv('text', { x: 0, y: 5, class: 'ls', 'text-anchor': 'middle', 'dominant-baseline': 'central' }); t.textContent = s.sym;
+        g.appendChild(n); g.appendChild(t); g.style.display = 'none'; labelsG.appendChild(g); labelEls[s.name] = g;
+      });
+      flip.appendChild(labelsG);
+    }
     new MutationObserver(function (recs) {                           // mirror any fill / guessed change on a mainland path to its territories
       recs.forEach(function (m) {
-        var t = m.target, e = terrEls[t.getAttribute && t.getAttribute('data-name')];
+        var t = m.target; if (EL && t.classList && t.classList.contains('st')) syncLabel(t);
+        var e = terrEls[t.getAttribute && t.getAttribute('data-name')];
         if (!e || !t.classList.contains('st')) return;
         e.style.fill = t.style.fill; e.classList.toggle('guessed', t.classList.contains('guessed'));
       });
     }).observe(statesG, { attributes: true, subtree: true, attributeFilter: ['style', 'class'] });
+  }
+  var labelEls = {}, labelsG = null, ctxLbls = [];
+  function syncLabel(p) {
+    var g = labelEls[p.getAttribute('data-name')]; if (!g) return;
+    var on = p.classList.contains('guessed'); g.style.display = on ? '' : 'none'; if (!on) return;
+    var m = getComputedStyle(p).fill.match(/[\d.]+/g);
+    if (m && m.length >= 3) { var lum = (0.299 * m[0] + 0.587 * m[1] + 0.114 * m[2]) / 255; g.style.fill = lum > 0.62 ? '#1d2230' : '#ffffff'; }
   }
   var bevelEls = [];
   function updateBevel() {                                          // keep the bevel width ~constant in screen pixels as the map zooms
@@ -244,18 +275,18 @@
   /* ---------- game flow ---------- */
   function shuffle(a) { for (var i = a.length - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)); var t = a[i]; a[i] = a[j]; a[j] = t; } return a; }
   function nextPrompt() {
-    if (!deck.length) deck = shuffle(prompts.filter(function (q) { return !/^(has|not)-[a-z]$/.test(q.id) || Math.random() < 0.5; }));   // "contains / doesn't contain letter" prompts show half as often
+    if (!deck.length) deck = shuffle(prompts.filter(function (q) { return !(EL ? /^(has|not|start|end|sym|mp|bp|d|min|max)-/ : /^(has|not)-[a-z]$/).test(q.id) || Math.random() < 0.5; }));   // "contains / doesn't contain letter" prompts show half as often
     var p = deck.pop();
     if (p.id === lastPromptId && deck.length) { var q = deck.pop(); deck.unshift(p); p = q; }
     lastPromptId = p.id; return p;
   }
   function renderStat() { if (mode !== 'niche') return; $('stat').textContent = 'Round ' + (stats.rounds + (roundDone ? 0 : 1)) + ' · ' + (Math.round((stats.total - pendingBonus) * 10) / 10).toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' pts'; }
-  function feedback(msg, err) { var f = $('feedback'); f.textContent = msg || ''; f.className = 'feedback' + (err ? ' err' : ''); }
+  function feedback(msg, err) { var f = $('feedback'); f.textContent = W(msg || ''); f.className = 'feedback' + (err ? ' err' : ''); }
   function newRound() {
     if (pendingBonus) { pendingBonus = 0; }
-    prompt = nextPrompt(); roundDone = false; unlockMap(); clearGlow(); clearHints(); clearBevel();
+    prompt = nextPrompt(); roundDone = false; unlockMap(); clearGlow(); clearHints(); clearBevel(); nbClearHint(); exH = { name: null, level: 0 };
     setRich($('prompt'), prompt.text);
-    $('meta').textContent = prompt.N + ' countries qualify';
+    $('meta').textContent = W(prompt.N + ' countries qualify');
     feedback('');
     $('result').hidden = true; $('form').hidden = false; $('skip').hidden = false;
     $('guess').value = '';
@@ -264,7 +295,11 @@
     renderStat();
     try { $('guess').focus({ preventScroll: true }); } catch (e) {}
   }
-  function submit(ev) {
+  function submit(ev) {                                              // keep the keyboard up and the box focused after every answer
+    submitCore(ev);
+    if (!$('form').hidden) { var g = $('guess'); try { g.focus({ preventScroll: true }); g.select(); } catch (e) {} }
+  }
+  function submitCore(ev) {
     if (ev) ev.preventDefault();
     if (roundDone && mode === 'niche') return;
     var raw = $('guess').value, r = Logic.resolve(raw, index);
@@ -273,7 +308,7 @@
     if (r.status === 'ambiguous') { setTimeout(function () { Sfx.play('disabled-blip'); }, 130); return feedback('“' + raw.trim() + '” could be ' + r.options.join(' or ') + ' — type which one.', true); }
     if (r.status === 'noshape') { setTimeout(function () { Sfx.play('disabled-blip'); }, 130); return feedback(r.state.name + ' is on Wikipedia’s list but isn’t playable here (the map has no separate shape for it).', true); }
     if (r.status === 'unknown') {
-      var m = '“' + raw.trim() + '” isn’t a country on the list.';
+      var m = '“' + raw.trim() + '” isn’t ' + (EL ? 'an element I know' : 'a country on the list') + '.';
       if (r.suggestions.length) m += ' Did you mean ' + r.suggestions.join(' or ') + '?';
       setTimeout(function () { Sfx.play('disabled-blip'); }, 130); return feedback(m, true);
     }
@@ -282,16 +317,16 @@
     if (mode === 'ex') return exTry(s, r.corrected && Logic.fold(raw) !== Logic.fold(s.name));
     if (!prompt.test(s)) {
       setTimeout(function () { Sfx.play('invalid-thunk'); }, 130);
-      return feedback((r.corrected && Logic.fold(raw) !== Logic.fold(s.name) ? 'Read as ' + s.name + ' — ' : '') + s.name + ' is a country, but it ' + prompt.neg + '.', true);
+      return feedback((r.corrected && Logic.fold(raw) !== Logic.fold(s.name) ? 'Read as ' + s.name + ' — ' : '') + s.name + (EL ? ' is an element, but it ' : ' is a country, but it ') + prompt.neg + '.', true);
     }
     success(s, r.corrected && Logic.fold(raw) !== Logic.fold(s.name) ? raw.trim() : null);
   }
   var pendingCombo = null;
   function success(s, readFrom) {
-    roundDone = true; currentName = s.name;
+    roundDone = true; currentName = s.name; nbClearHint(); exH = { name: null, level: 0 };
     setTimeout(function () { Sfx.play('transition-glide'); }, 110);
     var sc = Logic.scoreFor(s, prompt.valid), color = Logic.scoreColor(sc.score);
-    var uq = Logic.uniqStep(stats.uniq, s.name), combos = Logic.combosFor({ hist: stats.hist, uniqStack: uq.stack, name: s.name, score: sc.score, rank: sc.rank, views: s.views }), mult = combos.reduce(function (m, c) { return m * c.mult; }, 1), finalScore = sc.score * mult;
+    var uq = Logic.uniqStep(stats.uniq, s.name), combos = Logic.combosFor({ hist: stats.hist, uniqStack: uq.stack, name: s.name, score: sc.score, rank: sc.rank, views: s.views, set: SET }), mult = combos.reduce(function (m, c) { return m * c.mult; }, 1), finalScore = sc.score * mult;
     pendingCombo = { combos: combos, raw: sc.score, final: finalScore };
     pendingBonus = finalScore - sc.score;
     stats.rounds += 1; stats.total += finalScore; stats.uniq = uq; stats.hist.push({ name: s.name, score: sc.score, top: sc.rank === 1 }); stats.hist = stats.hist.slice(-3); saveStats(); renderStat();
@@ -722,9 +757,30 @@
   /* ---------- about / wiring ---------- */
   function bindUI() {
     $('form').addEventListener('submit', submit);
+    $('submit').addEventListener('mousedown', function (e) { e.preventDefault(); });          // pressing Submit must not steal focus (and close the keyboard)
+    $('guess').addEventListener('blur', function () { setTimeout(function () { window.scrollTo(0, 0); }, 60); });
+    ['setBtn', 'modesBtn', 'infoBtn'].forEach(function (id) { $(id).addEventListener('pointerdown', function () { var g = $('guess'); if (document.activeElement === g) g.blur(); }); });
     $('skip').addEventListener('click', newRound);
-    $('nbHint').addEventListener('click', nbHint);
+    $('nbHint').addEventListener('click', nbHint); $('nicheHint').addEventListener('click', function () { nbHint(); try { $('guess').focus({ preventScroll: true }); } catch (e) {} });
     $('nbNew').addEventListener('click', nbNewGame);
+    var sets = $('sets');
+    function openSets(v) { sets.hidden = !v; $('setBtn').setAttribute('aria-expanded', String(v)); }
+    $('setBtn').addEventListener('click', function () { openSets(sets.hidden); });
+    sets.addEventListener('click', function (e) {
+      var c = e.target.closest && e.target.closest('.modecard');
+      if (c) { var v = c.getAttribute('data-set'); openSets(false); if (v !== SET) { try { localStorage.setItem(SET_KEY, v); } catch (er) {} location.reload(); } return; }
+      if (e.target === sets || e.target.id === 'setsClose') openSets(false);
+    });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') openSets(false); });
+    $('setBtn').firstChild.textContent = (EL ? 'Elements' : 'Countries') + ' ';
+    [].forEach.call(sets.querySelectorAll('.modecard'), function (b) { b.classList.toggle('on', b.getAttribute('data-set') === SET); });
+    if (EL) {
+      document.title = 'Offbeat — an element guessing game'; document.body.classList.add('elset');
+      $('guess').placeholder = 'Type an element…'; $('map').setAttribute('aria-label', 'Periodic table'); $('exProg').setAttribute('aria-label', 'Table explored');
+      $('zreset').setAttribute('aria-label', 'Show the whole table');
+      [].forEach.call(document.querySelectorAll('#modes .modecard span'), function (s) { if (s.getAttribute('data-el')) s.textContent = s.getAttribute('data-el'); });
+      $('aboutCo').hidden = true; $('aboutCo2').hidden = true; $('aboutEl').hidden = false; $('aboutElSmall').hidden = false;
+    }
     var modes = $('modes');
     function openModes(v) { modes.hidden = !v; $('modesBtn').setAttribute('aria-expanded', String(v)); }
     $('modesBtn').addEventListener('click', function () { openModes(modes.hidden); });
@@ -752,7 +808,8 @@
     about.addEventListener('click', function (e) { if (e.target === about) openAbout(false); });
     $('resetScore').addEventListener('click', function () { stats = { rounds: 0, total: 0, hist: [], uniq: { set: [], stack: 0 } }; pendingBonus = 0; saveStats(); renderStat(); openAbout(false); });
     var r = DATA.meta.range;
-    $('aboutData').textContent = 'Pageview snapshot: English Wikipedia, ' + fmtMonth(r[0]) + ' – ' + fmtMonth(r[1]) + ' (12 months), human traffic, fetched ' + DATA.meta.fetched + '. News spikes are included.';
+    $('aboutData').textContent = EL ? 'Pageviews: English Wikipedia, ' + fmtMonth(r[0]) + ' – ' + fmtMonth(r[1]) + ', human traffic, summed from the first month available. News spikes are included.'
+      : 'Pageview snapshot: English Wikipedia, ' + fmtMonth(r[0]) + ' – ' + fmtMonth(r[1]) + ' (12 months), human traffic, fetched ' + DATA.meta.fetched + '. News spikes are included.';
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape') openAbout(false); });
   }
 
@@ -779,7 +836,7 @@
     });
   }
   function setMode(m, first) {
-    mode = m; try { localStorage.setItem(MODE_KEY, m); } catch (e) {}
+    mode = m; exH = { name: null, level: 0 }; try { localStorage.setItem(MODE_KEY, m); } catch (e) {}
     document.body.classList.toggle('nb', m !== 'niche'); document.body.classList.toggle('ex', m === 'ex');
     $('modesBtn').firstChild.textContent = MODES[m] + ' ';
     [].forEach.call(document.querySelectorAll('.modecard'), function (b) { b.classList.toggle('on', b.getAttribute('data-mode') === m); });
@@ -791,7 +848,7 @@
   }
 
   /* ================= Neighbours ================= */
-  var NBR = {}, NB_KEY = 'offbeat:nb:v1', nb = { filled: [], wrong: 0, hints: 0 }, nbArmed = 0;
+  var NBR = {}, NB_KEY = PFX + 'nb:v1', nb = { filled: [], wrong: 0, hints: 0 }, nbArmed = 0;
   var NB_START = 'rgb(242,188,52)', NB_FILL = 'rgb(72,176,108)', NB_GHOST = 'rgb(120,128,140)';
   function nbLoad() { try { var s = JSON.parse(localStorage.getItem(NB_KEY)); if (s && s.filled) nb = s; } catch (e) {} nb.filled = nb.filled.filter(function (n) { return pathById[n]; }); }
   function nbSave() { try { localStorage.setItem(NB_KEY, JSON.stringify(nb)); } catch (e) {} }
@@ -833,15 +890,15 @@
     nbArmed = 0;
     if (k >= T) {
       setRich($('prompt'), 'You filled *the whole world*!');
-      $('meta').textContent = T + ' countries · ' + nb.wrong + ' wrong guess' + (nb.wrong === 1 ? '' : 'es') + ' · ' + nb.hints + ' hint' + (nb.hints === 1 ? '' : 's');
+      $('meta').textContent = W(T + ' countries · ' + nb.wrong + ' wrong guess' + (nb.wrong === 1 ? '' : 'es') + ' · ' + nb.hints + ' hint' + (nb.hints === 1 ? '' : 's'));
       $('form').hidden = true; $('nbHint').hidden = true;
     } else if (!k) {
       setRich($('prompt'), 'Pick *any country* to start');
-      $('meta').textContent = 'Then grow your territory one neighbour at a time';
+      $('meta').textContent = W('Then grow your territory one neighbour at a time');
       $('form').hidden = false; $('nbHint').hidden = true;
     } else {
       setRich($('prompt'), 'Name a country that *borders your territory*');
-      $('meta').textContent = k + ' of ' + T + ' filled · ' + fr + ' neighbour' + (fr === 1 ? '' : 's') + ' available';
+      $('meta').textContent = W(k + ' of ' + T + ' filled · ' + fr + ' neighbour' + (fr === 1 ? '' : 's') + ' available');
       $('form').hidden = false; $('nbHint').hidden = false;
     }
     $('stat').textContent = k + ' / ' + T + ' filled';
@@ -894,10 +951,11 @@
     }).join('   ');
     return { text: out, count: Logic.fold(name).replace(/[^a-z]/g, '').length };
   }
-  function exHint() {
-    var rem = exRemaining(); if (!rem.length) return;
-    if (!exH.name || exH.level >= 3 || exHas(exH.name)) { exH.name = rem[Math.floor(Math.random() * rem.length)]; exH.level = 0; }
+  function hint3(pool) {                                             // shared three-step hint: highlight -> + length & last letter -> + first letter
+    if (!pool.length) return;
+    if (!exH.name || exH.level >= 3 || pool.indexOf(exH.name) < 0) { exH.name = pool[Math.floor(Math.random() * pool.length)]; exH.level = 0; }
     exH.level++; var n = exH.name, lv = exH.level;
+    if (mode === 'nb') { nb.hints++; nbSave(); }
     nbClearHint(); exHintClear(); nbHintName = n;
     pathById[n].classList.add('nbhint'); statesG.appendChild(pathById[n]);
     markerEls.forEach(function (m) { if (m.name === n) m.el.classList.add('hintmk'); });
@@ -913,20 +971,15 @@
         e.style.transform = 'translate(' + x.toFixed(1) + 'px,' + y.toFixed(1) + 'px) translate(-50%,-100%)'; exHintRaf = requestAnimationFrame(track);
       })();
     }
-    feedback(lv === 1 ? 'A country you haven’t named yet is flashing on the map. (hint 1 of 3)' : lv === 2 ? 'Same country — now with its length and last letter. (hint 2 of 3)' : 'Same country — now with its first letter too. (hint 3 of 3)');
+    var who = mode === 'ex' ? 'A country you haven’t named yet' : mode === 'nb' ? 'One of your neighbours' : 'One of the three most common answers';
+    feedback(lv === 1 ? who + (mode === 'ex' ? ' is' : ' is') + ' flashing on the map. (hint 1 of 3)' : lv === 2 ? 'Same country — now with its length and last letter. (hint 2 of 3)' : 'Same country — now with its first letter too. (hint 3 of 3)');
     nbHintTimer = setTimeout(function () { nbClearHint(); exHintClear(); }, 9000);
   }
-  function nbHint() {
-    if (mode === 'ex') return exHint();
-    var fr = mode === 'ex' ? exRemaining() : nbFrontier(); if (!fr.length) return;
-    nbClearHint();
-    var n = fr[Math.floor(Math.random() * fr.length)]; nbHintName = n; if (mode === 'nb') { nb.hints++; nbSave(); }
-    pathById[n].classList.add('nbhint'); statesG.appendChild(pathById[n]);
-    markerEls.forEach(function (m) { if (m.name === n) m.el.classList.add('hintmk'); });
-    flyTo(nbView(byName[n]), 700);
-    feedback(mode === 'ex' ? 'A country you haven’t named yet is flashing on the map.' : 'One of your neighbours is flashing on the map.');
-    nbHintTimer = setTimeout(nbClearHint, 4500);
+  function nicheHintPool() {                                         // the three most-viewed valid answers of this prompt
+    if (!prompt || roundDone) return [];
+    return prompt.valid.slice().sort(function (x, y) { return y.views - x.views; }).slice(0, 3).map(function (s) { return s.name; }).filter(function (n) { return pathById[n]; });
   }
+  function nbHint() { hint3(mode === 'ex' ? exRemaining() : mode === 'nb' ? nbFrontier() : nicheHintPool()); }
   function nbNewGame() {
     if (mode === 'ex') return exNewGame();
     if (nb.filled.length > 3 && !nbArmed) { nbArmed = 1; $('nbNew').textContent = 'Tap again to restart'; setTimeout(function () { if (nbArmed) { nbArmed = 0; $('nbNew').textContent = 'New game'; } }, 3000); return; }
@@ -935,7 +988,7 @@
   }
 
   /* ================= Explore ================= */
-  var EX_KEY = 'offbeat:ex:v1', ex = { order: [], wrong: 0 }, exArmed = 0;
+  var EX_KEY = PFX + 'ex:v1', ex = { order: [], wrong: 0 }, exArmed = 0;
   var RAIN = [[0, 0], [.17, 28], [.34, 52], [.52, 125], [.76, 215], [1, 280]];   // position along the run -> hue: red, orange, yellow, green, blue, purple
   function exColor(i, T) {
     if (i >= T - 1) return 'rgb(255,255,255)';                       // the very last country is white
@@ -1187,11 +1240,11 @@
     var k = ex.order.length, T = nbTotal(); exArmed = 0; $('nbNew').textContent = 'New game';
     if (k >= T) {
       setRich($('prompt'), 'You explored *the whole world*!');
-      $('meta').textContent = T + ' countries · ' + ex.wrong + ' wrong guess' + (ex.wrong === 1 ? '' : 'es');
+      $('meta').textContent = W(T + ' countries · ' + ex.wrong + ' wrong guess' + (ex.wrong === 1 ? '' : 'es'));
       $('form').hidden = true; $('nbHint').hidden = true;
     } else {
       setRich($('prompt'), 'Name *any country* — fill the whole map');
-      $('meta').textContent = k ? (T - k) + ' left · colours run red → purple, and the last country turns white' : 'The first country is red; every new one moves through the rainbow';
+      $('meta').textContent = W(k ? (T - k) + ' left · colours run red → purple, and the last country turns white' : 'The first country is red; every new one moves through the rainbow');
       $('form').hidden = false; $('nbHint').hidden = false;
     }
     $('stat').textContent = k + ' / ' + T + ' explored';
@@ -1229,7 +1282,8 @@
   /* ---------- boot ---------- */
   function boot(data) {
     DATA = data;
-    states = Logic.prepare(data.states); index = Logic.buildIndex(states); prompts = Logic.buildPrompts(states);
+    states = Logic.prepare(data.states);
+    if (EL) { index = Logic.buildIndexEl(states); prompts = Logic.buildPromptsEl(states); } else { index = Logic.buildIndex(states); prompts = Logic.buildPrompts(states); }
     initWorld(); loadStats(); buildMap(); measure();
     setView({ cx: WORLD.cx, cy: WORLD.cy, w: Math.max(WORLD.w, WORLD.h * cw / ch) });
     states.forEach(function (x) { byName[x.name] = x; });
@@ -1238,7 +1292,7 @@
   }
   var timer = setTimeout(function () { $('prompt').textContent = 'Still loading the map… check your connection and reload.'; }, 10000);
   function getJson(u) { return fetch(u).then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); }); }
-  Promise.all([getJson('data/game.json'), getJson('data/neighbours.json')])
+  Promise.all(EL ? [getJson('data/elements.json'), getJson('data/elements-neighbours.json')] : [getJson('data/game.json'), getJson('data/neighbours.json')])
     .then(function (d) { clearTimeout(timer); d[0].neighbours = d[1]; boot(d[0]); })
     .catch(function (e) { clearTimeout(timer); $('prompt').textContent = 'Couldn’t load the game data. Please reload.'; if (window.console) console.error(e); });
 })();
